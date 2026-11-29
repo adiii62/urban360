@@ -49,7 +49,11 @@ export const AssetDrawer: React.FC = () => {
     setActiveTab,
     flyToAsset,
     linkComplaintToAsset,
-    openSurveyModal
+    openSurveyModal,
+    selectedSociety,
+    setSelectedSociety,
+    societies,
+    flyToSociety
   } = useMunicipal();
 
   const [isCreatingWorkOrder, setIsCreatingWorkOrder] = useState(false);
@@ -100,7 +104,7 @@ export const AssetDrawer: React.FC = () => {
   };
 
   // If drawer is closed or nothing selected, render the City / Selected Ward Pulse Empty State
-  if (!isDrawerOpen || (!selectedAsset && !selectedComplaint)) {
+  if (!isDrawerOpen || (!selectedAsset && !selectedComplaint && !selectedSociety)) {
     return (
       <aside className="w-full lg:w-[400px] shrink-0 bg-white border-l border-slate-200 h-full flex flex-col overflow-y-auto text-slate-800 shadow-sm relative z-20">
         <div className="p-4 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between">
@@ -216,7 +220,246 @@ export const AssetDrawer: React.FC = () => {
               ))}
             </div>
           </div>
+
+          {/* Housing Societies & Colonies Section in Pulse */}
+          <div className="pt-2 border-t border-slate-200">
+            <div className="flex items-center justify-between mb-2">
+              <div className="text-[11px] font-bold text-slate-800 flex items-center gap-1.5">
+                <GoogleMapsIcon className="w-3.5 h-3.5" />
+                <span>Housing Societies (Google Maps)</span>
+              </div>
+              <span className="text-[10px] font-mono text-blue-700 bg-blue-50 px-1.5 py-0.2 rounded font-bold">
+                6 Enclaves
+              </span>
+            </div>
+            <div className="space-y-1.5">
+              {societies.slice(0, 4).map(soc => (
+                <button
+                  key={soc.id}
+                  onClick={() => flyToSociety(soc)}
+                  className="w-full p-2 bg-slate-50 hover:bg-blue-50 border border-slate-200 hover:border-blue-300 rounded-xl text-left transition flex items-center justify-between text-xs group"
+                >
+                  <div className="min-w-0 pr-2">
+                    <div className="font-semibold text-slate-800 group-hover:text-blue-700 truncate">
+                      {soc.name}
+                    </div>
+                    <div className="text-[10px] text-slate-500 font-mono">
+                      Ward {soc.wardId} • {soc.totalPlots} Plots • {soc.infrastructureHealthScore}% Health
+                    </div>
+                  </div>
+                  <span className="text-blue-600 text-[11px] font-bold shrink-0">
+                    Maps ↗
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
+      </aside>
+    );
+  }
+
+  // CASE 0: HOUSING SOCIETY / COLONY DOSSIER WITH GOOGLE MAPS
+  if (selectedSociety && !selectedAsset && !selectedComplaint) {
+    return (
+      <aside className="w-full lg:w-[400px] shrink-0 bg-white border-l border-slate-200 h-full flex flex-col overflow-y-auto text-slate-800 shadow-xl relative z-20">
+        <div className="p-4 border-b border-slate-200 bg-slate-50/90 sticky top-0 z-10 backdrop-blur-md flex items-center justify-between">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="font-mono text-xs font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200 truncate">
+              {selectedSociety.registrationNo}
+            </span>
+            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full uppercase bg-emerald-50 text-emerald-800 border border-emerald-300 shrink-0">
+              {selectedSociety.infrastructureHealthScore}% Health
+            </span>
+          </div>
+          <button
+            onClick={() => {
+              setSelectedSociety(null);
+              setIsDrawerOpen(false);
+            }}
+            className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-4 space-y-4">
+          {/* Society Header */}
+          <div>
+            <div className="flex items-center justify-between text-[11px] text-slate-500 font-mono mb-1">
+              <span>Ward {selectedSociety.wardId} • {selectedSociety.wardName.split(':')[1]?.trim() || selectedSociety.wardName}</span>
+              <span>Est. {selectedSociety.establishedYear}</span>
+            </div>
+            <h2 className="text-base font-bold text-slate-900 leading-snug">
+              {selectedSociety.name}
+            </h2>
+            <div className="text-[11px] font-mono text-slate-500 mt-1 flex items-center gap-1">
+              <MapPin className="w-3.5 h-3.5 text-blue-600" />
+              <span>{selectedSociety.coordinates[0].toFixed(5)}° N, {selectedSociety.coordinates[1].toFixed(5)}° E</span>
+            </div>
+            <p className="text-xs text-slate-600 mt-2 leading-relaxed bg-slate-50 p-2.5 rounded-xl border border-slate-200">
+              {selectedSociety.description}
+            </p>
+          </div>
+
+          {/* Quick Metrics */}
+          <div className="grid grid-cols-3 gap-2 text-center text-xs">
+            <div className="p-2.5 bg-blue-50/60 rounded-xl border border-blue-100">
+              <div className="text-[10px] font-mono text-blue-700 font-bold uppercase">Total Plots</div>
+              <div className="text-base font-bold text-slate-900 mt-0.5">{selectedSociety.totalPlots}</div>
+            </div>
+            <div className="p-2.5 bg-emerald-50/60 rounded-xl border border-emerald-100">
+              <div className="text-[10px] font-mono text-emerald-700 font-bold uppercase">Residents</div>
+              <div className="text-base font-bold text-slate-900 mt-0.5">{selectedSociety.estimatedResidents.toLocaleString('en-IN')}</div>
+            </div>
+            <div className="p-2.5 bg-purple-50/60 rounded-xl border border-purple-100">
+              <div className="text-[10px] font-mono text-purple-700 font-bold uppercase">Gates</div>
+              <div className="text-base font-bold text-slate-900 mt-0.5">{selectedSociety.gates.length} Points</div>
+            </div>
+          </div>
+
+          {/* Google Maps Society Navigation Control */}
+          <div className="p-3 bg-gradient-to-br from-blue-50/80 to-indigo-50/70 rounded-xl border border-blue-200 text-xs space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-slate-800 flex items-center gap-1.5 text-xs">
+                <GoogleMapsIcon className="w-4 h-4" />
+                <span>Google Maps Society Ground Navigation</span>
+              </span>
+              <span className="text-[10px] font-mono text-blue-700 bg-white px-1.5 py-0.5 rounded border border-blue-200 font-bold">
+                LIVE SAT-NAV
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5">
+              <a
+                href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(selectedSociety.googleMapsPlaceQuery || selectedSociety.name)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center justify-center gap-1.5 bg-white hover:bg-blue-50 text-blue-700 font-semibold py-2 px-2.5 rounded-lg border border-blue-200 transition text-[11px] shadow-xs"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Google Maps App</span>
+              </a>
+              <a
+                href={`https://www.google.com/maps/dir/?api=1&destination=${selectedSociety.gates[0]?.coordinates[0] || selectedSociety.coordinates[0]},${selectedSociety.gates[0]?.coordinates[1] || selectedSociety.coordinates[1]}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center justify-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2 px-2.5 rounded-lg transition text-[11px] shadow-xs"
+              >
+                <Navigation className="w-3.5 h-3.5" />
+                <span>Nav to Main Gate</span>
+              </a>
+            </div>
+
+            <button
+              onClick={() => {
+                setGoogleModalCoords(selectedSociety.coordinates);
+                setGoogleModalTitle(`${selectedSociety.name}`);
+                setGoogleModalSubtitle(`RWA: ${selectedSociety.registrationNo} • Ward ${selectedSociety.wardId}`);
+                setIsGoogleModalOpen(true);
+              }}
+              className="w-full flex items-center justify-center gap-1.5 bg-slate-900 hover:bg-slate-800 text-white font-medium py-2 px-3 rounded-lg transition text-[11px] shadow-xs"
+            >
+              <Compass className="w-3.5 h-3.5 text-sky-400" />
+              <span>Launch Live Google Maps 3D Modal (Satellite/Street)</span>
+            </button>
+          </div>
+
+          {/* Society Gates List */}
+          <div className="p-3 bg-white rounded-xl border border-slate-200 text-xs space-y-2">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-1.5">
+              <span className="font-bold text-slate-800 text-xs">
+                Society Entry & Exit Checkpoints ({selectedSociety.gates.length})
+              </span>
+              <span className="text-[10px] text-slate-400 font-mono">Google Nav Ready</span>
+            </div>
+            <div className="space-y-1.5">
+              {selectedSociety.gates.map(gate => (
+                <div
+                  key={gate.id}
+                  className="p-2.5 bg-slate-50 rounded-lg border border-slate-200 flex items-center justify-between gap-2"
+                >
+                  <div>
+                    <div className="font-semibold text-slate-900 flex items-center gap-1.5">
+                      <span>🚪</span>
+                      <span>{gate.name}</span>
+                    </div>
+                    <div className="text-[10px] text-slate-500 font-mono mt-0.5">
+                      {gate.type === 'main' ? 'Primary Gate' : 'Service Gate'} • {gate.security24x7 ? '24x7 Guard' : 'Manual'} • {gate.coordinates[0].toFixed(4)}°N, {gate.coordinates[1].toFixed(4)}°E
+                    </div>
+                  </div>
+                  <a
+                    href={`https://www.google.com/maps/dir/?api=1&destination=${gate.coordinates[0]},${gate.coordinates[1]}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-2 py-1 bg-white hover:bg-blue-50 text-blue-700 font-semibold rounded border border-blue-200 text-[10px] transition shrink-0 shadow-xs"
+                    title="Get directions to this gate on Google Maps"
+                  >
+                    Directions ↗
+                  </a>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Society Internal Assets */}
+          <div className="p-3 bg-white rounded-xl border border-slate-200 text-xs space-y-2">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-1.5">
+              <span className="font-bold text-slate-800 text-xs">
+                Internal Society Infrastructure ({selectedSociety.internalAssets.length})
+              </span>
+              <span className="text-[10px] text-emerald-700 font-bold bg-emerald-50 px-1.5 py-0.2 rounded">
+                Verified
+              </span>
+            </div>
+            <div className="space-y-1.5">
+              {selectedSociety.internalAssets.map(ast => (
+                <div
+                  key={ast.id}
+                  className="p-2 bg-slate-50 rounded-lg border border-slate-200"
+                >
+                  <div className="flex items-center justify-between font-semibold text-slate-900">
+                    <span className="truncate">{ast.name}</span>
+                    <span className={`text-[9px] font-mono px-1.5 py-0.2 rounded uppercase font-bold shrink-0 ${
+                      ast.status === 'operational' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                    }`}>
+                      {ast.status}
+                    </span>
+                  </div>
+                  {ast.conditionNotes && (
+                    <p className="text-[10px] text-slate-600 mt-0.5 leading-snug">
+                      {ast.conditionNotes}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* RWA Leadership Contact */}
+          <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-1">
+            <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400 font-bold">
+              RWA Administrative Contact
+            </div>
+            <div className="flex items-center justify-between text-slate-700">
+              <span>Representative:</span>
+              <span className="font-semibold text-slate-900">{selectedSociety.rwaPresident}</span>
+            </div>
+            <div className="flex items-center justify-between text-slate-700">
+              <span>Helpline:</span>
+              <span className="font-mono font-bold text-blue-700">{selectedSociety.rwaContactPhone}</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Google Maps Live Inspection Modal */}
+        <GoogleMapsModal
+          isOpen={isGoogleModalOpen}
+          onClose={() => setIsGoogleModalOpen(false)}
+          coordinates={googleModalCoords}
+          title={googleModalTitle}
+          subtitle={googleModalSubtitle}
+        />
       </aside>
     );
   }

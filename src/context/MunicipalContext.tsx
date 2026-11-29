@@ -17,7 +17,8 @@ import {
   BasemapStyle,
   ChoroplethMode,
   ToastMessage,
-  NotificationAlert
+  NotificationAlert,
+  HousingSociety
 } from '../types';
 import {
   INITIAL_WARDS,
@@ -28,6 +29,7 @@ import {
   INITIAL_NOTIFICATIONS,
   RAIGARH_CENTER
 } from '../data/mockMunicipalData';
+import { HOUSING_SOCIETIES } from '../data/mockSocietiesData';
 
 interface MunicipalContextType {
   role: UserRole;
@@ -57,6 +59,10 @@ interface MunicipalContextType {
   setSelectedAsset: (asset: MunicipalAsset | null) => void;
   selectedComplaint: CitizenComplaint | null;
   setSelectedComplaint: (complaint: CitizenComplaint | null) => void;
+  societies: HousingSociety[];
+  selectedSociety: HousingSociety | null;
+  setSelectedSociety: (society: HousingSociety | null) => void;
+  flyToSociety: (society: HousingSociety) => void;
   isDrawerOpen: boolean;
   setIsDrawerOpen: (open: boolean) => void;
   isFieldSurveyModalOpen: boolean;
@@ -149,6 +155,7 @@ const INITIAL_FILTERS: FilterState = {
 const INITIAL_LAYERS: MapLayerVisibility = {
   wardBoundaries: true,
   landUseZoning: true,
+  housingSocieties: true,
   assets: true,
   complaints: true,
   serviceGapBuffers: false,
@@ -491,6 +498,26 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const [choroplethMode, setChoroplethMode] = useState<ChoroplethMode>('none');
   const [flyToLocation, setFlyToLocation] = useState<[number, number] | null>(null);
+
+  // Housing Societies & RWA State
+  const societies = HOUSING_SOCIETIES;
+  const [selectedSociety, setSelectedSociety] = useState<HousingSociety | null>(null);
+
+  const flyToSociety = (soc: HousingSociety) => {
+    setSelectedSociety(soc);
+    setSelectedAsset(null);
+    setSelectedComplaint(null);
+    setIsDrawerOpen(true);
+    setActiveTab('map');
+    setBasemapStyle('google_satellite');
+    setLayers(prev => ({ ...prev, housingSocieties: true }));
+    setFlyToLocation(soc.coordinates);
+    addToast({
+      type: 'success',
+      title: 'Google Maps Society View',
+      message: `Navigated to ${soc.name} in Google Satellite Hybrid mode.`
+    });
+  };
 
   const flyToAsset = (asset: MunicipalAsset) => {
     setSelectedAsset(asset);
@@ -954,6 +981,10 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         setFlyToLocation,
         flyToAsset,
         flyToWard,
+        societies,
+        selectedSociety,
+        setSelectedSociety,
+        flyToSociety,
         findWardForCoordinates,
         findNearestAsset,
         addAsset,

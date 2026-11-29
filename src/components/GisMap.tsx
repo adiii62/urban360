@@ -20,7 +20,9 @@ import {
   RealisticCadastralParcel,
   RealisticStateHighway,
   RealisticStateMilestone,
-  WardInfo
+  WardInfo,
+  HousingSociety,
+  SocietyGate
 } from '../types';
 import { RAIGARH_CENTER } from '../data/mockMunicipalData';
 import {
@@ -381,6 +383,82 @@ const createMilestoneIcon = (stone: RealisticStateMilestone) => {
   });
 };
 
+// Generate Leaflet divIcon for Housing Society Centroid & Status Badge
+const createSocietyBadgeIcon = (soc: HousingSociety, isSelected: boolean) => {
+  const isSelClass = isSelected
+    ? 'ring-4 ring-blue-500 ring-offset-2 scale-110 shadow-2xl'
+    : 'shadow-lg hover:scale-105';
+
+  const html = `
+    <div style="position: relative; display: flex; flex-direction: column; align-items: center; cursor: pointer;">
+      <div style="width: 32px; height: 8px; background: rgba(15,23,42,0.4); border-radius: 9999px; filter: blur(2px); margin-top: 36px; position: absolute;"></div>
+      <div class="transition-transform duration-200 ${isSelClass}" style="
+        background: #0F172A;
+        border: 2px solid ${soc.color};
+        border-radius: 10px;
+        padding: 4px 8px;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        color: white;
+        white-space: nowrap;
+        font-family: Inter, system-ui, sans-serif;
+      ">
+        <span style="font-size: 14px;">🏘️</span>
+        <div style="display: flex; flex-direction: column; align-items: flex-start; line-height: 1.1;">
+          <span style="font-size: 11px; font-weight: 700; color: #F8FAFC;">${soc.shortName}</span>
+          <span style="font-size: 9px; font-family: monospace; color: #93C5FD;">${soc.totalPlots + soc.totalFlats} Units • Health ${soc.infrastructureHealthScore}%</span>
+        </div>
+        <div style="width: 8px; height: 8px; border-radius: 9999px; background: ${soc.infrastructureHealthScore >= 80 ? '#10B981' : '#F59E0B'};"></div>
+      </div>
+      <div style="width: 0; height: 0; border-left: 6px solid transparent; border-right: 6px solid transparent; border-top: 6px solid #0F172A; margin-top: -1px;"></div>
+    </div>
+  `;
+
+  return L.divIcon({
+    html,
+    className: 'leaflet-div-society-marker',
+    iconSize: [160, 44],
+    iconAnchor: [80, 42],
+    popupAnchor: [0, -40]
+  });
+};
+
+// Generate Leaflet divIcon for Housing Society Gate / Boom Barrier Checkpoints
+const createSocietyGateIcon = (gate: SocietyGate) => {
+  const isMain = gate.type === 'main';
+  const badgeColor = isMain ? '#2563EB' : gate.type === 'emergency' ? '#EF4444' : '#0D9488';
+  const gateEmoji = isMain ? '🚪' : gate.type === 'emergency' ? '🚨' : '🚚';
+
+  const html = `
+    <div style="position: relative; display: flex; flex-direction: column; align-items: center; cursor: pointer;">
+      <div style="width: 18px; height: 6px; background: rgba(15,23,42,0.3); border-radius: 9999px; filter: blur(2px); margin-top: 26px; position: absolute;"></div>
+      <div class="hover:scale-110 transition-transform" style="
+        background: white;
+        border: 2px solid ${badgeColor};
+        border-radius: 9999px;
+        padding: 2px 7px;
+        display: flex;
+        align-items: center;
+        gap: 3px;
+        box-shadow: 0 4px 8px rgba(0,0,0,0.25);
+      ">
+        <span style="font-size: 10px;">${gateEmoji}</span>
+        <span style="font-size: 9px; font-weight: 700; color: #0F172A; font-family: Inter, sans-serif;">${gate.name.split('(')[0].trim()}</span>
+      </div>
+      <div style="width: 0; height: 0; border-left: 4px solid transparent; border-right: 4px solid transparent; border-top: 4px solid ${badgeColor};"></div>
+    </div>
+  `;
+
+  return L.divIcon({
+    html,
+    className: 'leaflet-div-gate-marker',
+    iconSize: [100, 32],
+    iconAnchor: [50, 30],
+    popupAnchor: [0, -28]
+  });
+};
+
 export const GisMap: React.FC = () => {
   const {
     wards,
@@ -389,7 +467,12 @@ export const GisMap: React.FC = () => {
     complaints,
     selectedAsset,
     setSelectedAsset,
+    selectedComplaint,
     setSelectedComplaint,
+    societies,
+    selectedSociety,
+    setSelectedSociety,
+    flyToSociety,
     setIsDrawerOpen,
     filters,
     setFilters,
@@ -421,11 +504,18 @@ export const GisMap: React.FC = () => {
   const [isGoogleDropdownOpen, setIsGoogleDropdownOpen] = useState(false);
   const googleDropdownRef = React.useRef<HTMLDivElement>(null);
 
-  // Close Google dropdown on outside click
+  // Society Map Dropdown State
+  const [isSocietyDropdownOpen, setIsSocietyDropdownOpen] = useState(false);
+  const societyDropdownRef = React.useRef<HTMLDivElement>(null);
+
+  // Close dropdowns on outside click
   React.useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
       if (googleDropdownRef.current && !googleDropdownRef.current.contains(e.target as Node)) {
         setIsGoogleDropdownOpen(false);
+      }
+      if (societyDropdownRef.current && !societyDropdownRef.current.contains(e.target as Node)) {
+        setIsSocietyDropdownOpen(false);
       }
     };
     document.addEventListener('mousedown', handleOutside);
@@ -569,6 +659,81 @@ export const GisMap: React.FC = () => {
             <AlertTriangle className={`w-3.5 h-3.5 ${filters.onlyGaps ? 'text-red-600 animate-pulse' : 'text-slate-400'}`} />
             <span>Priority Gaps ({criticalDefectsCount})</span>
           </button>
+
+          {/* Society Map Quick Jump Dropdown with Google Maps */}
+          <div className="relative shrink-0" ref={societyDropdownRef}>
+            <button
+              onClick={() => setIsSocietyDropdownOpen(prev => !prev)}
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold border transition ${
+                selectedSociety
+                  ? 'bg-blue-600 text-white border-blue-700 shadow-xs ring-1 ring-blue-500'
+                  : 'bg-white text-slate-700 border-slate-300 hover:border-blue-500 hover:text-blue-600'
+              }`}
+              title="Society Map: Jump to Housing Societies & Colonies on Google Satellite"
+            >
+              <span>🏘️</span>
+              <span>{selectedSociety ? selectedSociety.shortName : 'Society Map'}</span>
+              <ChevronDown className={`w-3 h-3 ${selectedSociety ? 'text-white' : 'opacity-60'}`} />
+            </button>
+
+            {isSocietyDropdownOpen && (
+              <div className="absolute left-0 mt-1.5 w-72 bg-white border border-slate-200 rounded-xl shadow-2xl z-40 py-1.5 text-xs animate-fadeIn overflow-hidden">
+                <div className="px-3 py-1.5 text-[10px] font-mono uppercase tracking-wider text-slate-400 border-b border-slate-100 flex items-center justify-between">
+                  <span>Housing Societies & RWAs</span>
+                  <span className="text-blue-600 font-bold">GOOGLE SATELLITE</span>
+                </div>
+                <div className="max-h-64 overflow-y-auto divide-y divide-slate-100">
+                  {societies.map(soc => (
+                    <button
+                      key={soc.id}
+                      onClick={() => {
+                        flyToSociety(soc);
+                        setIsSocietyDropdownOpen(false);
+                      }}
+                      className={`w-full px-3 py-2 text-left flex items-start justify-between gap-2 transition ${
+                        selectedSociety?.id === soc.id
+                          ? 'bg-blue-50 text-blue-900 font-bold border-l-4 border-blue-600'
+                          : 'text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="font-semibold text-xs text-slate-900 flex items-center gap-1 truncate">
+                          <span>🏘️</span>
+                          <span className="truncate">{soc.name}</span>
+                        </div>
+                        <div className="text-[10px] text-slate-500 font-normal">
+                          {soc.wardName.split(':')[0]} • {soc.totalPlots + soc.totalFlats} Units • {soc.gates.length} Gates
+                        </div>
+                      </div>
+                      <div className="flex flex-col items-end shrink-0">
+                        <span className={`text-[9px] font-mono px-1.5 py-0.2 rounded font-bold ${
+                          soc.infrastructureHealthScore >= 85
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            : 'bg-amber-50 text-amber-700 border border-amber-200'
+                        }`}>
+                          {soc.infrastructureHealthScore}% Health
+                        </span>
+                        <span className="text-[9px] text-blue-600 font-semibold mt-0.5">Google Sat ↗</span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+                {selectedSociety && (
+                  <div className="p-1.5 bg-slate-50 border-t border-slate-100 flex justify-end">
+                    <button
+                      onClick={() => {
+                        setSelectedSociety(null);
+                        setIsSocietyDropdownOpen(false);
+                      }}
+                      className="text-[10px] text-slate-500 hover:text-red-600 font-medium px-2 py-0.5"
+                    >
+                      Clear Selected Society
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Right: Basemap Selector Pills + Layers Panel Toggle */}
@@ -688,6 +853,27 @@ export const GisMap: React.FC = () => {
                       </div>
                     </div>
                     {basemapStyle === 'google_traffic' && <span className="text-blue-600 text-xs">✓</span>}
+                  </button>
+
+                  <div className="border-t border-slate-100 my-1" />
+
+                  <button
+                    onClick={() => {
+                      setIsGoogleDropdownOpen(false);
+                      if (societies.length > 0) {
+                        flyToSociety(societies[0]);
+                      }
+                    }}
+                    className="w-full px-3 py-2 text-left flex items-center justify-between text-blue-700 hover:bg-blue-50 transition"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span>🏘️</span>
+                      <div>
+                        <div className="font-semibold text-xs">Society Map on Google Satellite</div>
+                        <div className="text-[10px] text-slate-500 font-normal">Inspect 6 Housing Societies & RWAs</div>
+                      </div>
+                    </div>
+                    <span className="text-blue-600 text-xs">↗</span>
                   </button>
                 </div>
               )}
@@ -1018,6 +1204,92 @@ export const GisMap: React.FC = () => {
             </Polygon>
           ))}
 
+          {/* Housing Societies & Colonies (Google Maps Sat-Nav & Society Cadastral Boundary) */}
+          {layers.housingSocieties && societies.map(soc => {
+            const isSelected = selectedSociety?.id === soc.id;
+            return (
+              <React.Fragment key={soc.id}>
+                {/* Society Perimeter Boundary */}
+                <Polygon
+                  positions={soc.boundary}
+                  pathOptions={{
+                    color: isSelected ? '#2563EB' : soc.color,
+                    weight: isSelected ? 3.5 : 2.5,
+                    dashArray: '6, 6',
+                    fillColor: soc.color,
+                    fillOpacity: isSelected ? 0.32 : 0.16
+                  }}
+                  eventHandlers={{
+                    click: () => {
+                      flyToSociety(soc);
+                    }
+                  }}
+                >
+                  <Tooltip sticky className="ward-tooltip">
+                    <div className="text-xs p-1">
+                      <div className="font-bold flex items-center gap-1.5" style={{ color: soc.color }}>
+                        <span>🏘️</span>
+                        <span>{soc.name}</span>
+                      </div>
+                      <div className="text-[10px] text-slate-600 mt-0.5 font-medium">
+                        {soc.wardName.split(':')[0]} • {soc.totalPlots + soc.totalFlats} Units • {soc.estimatedResidents.toLocaleString('en-IN')} Residents
+                      </div>
+                      <div className="text-[9px] text-emerald-700 font-mono mt-0.5 font-bold">
+                        Infrastructure Health: {soc.infrastructureHealthScore}% • {soc.gates.length} Security Gates
+                      </div>
+                      <div className="text-[9px] text-blue-600 font-semibold mt-1 flex items-center gap-1">
+                        <span>🔍 Click to inspect on Google Satellite & Dossier</span>
+                      </div>
+                    </div>
+                  </Tooltip>
+                </Polygon>
+
+                {/* Society Centroid Badge Marker */}
+                <Marker
+                  position={soc.coordinates}
+                  icon={createSocietyBadgeIcon(soc, isSelected)}
+                  eventHandlers={{
+                    click: () => {
+                      flyToSociety(soc);
+                    }
+                  }}
+                />
+
+                {/* Society Gates / Checkpoints with Google Maps navigation */}
+                {soc.gates.map(gate => (
+                  <Marker
+                    key={gate.id}
+                    position={gate.coordinates}
+                    icon={createSocietyGateIcon(gate)}
+                    eventHandlers={{
+                      click: () => {
+                        setGoogleModalCoords(gate.coordinates);
+                        setGoogleModalTitle(`${gate.name} — ${soc.shortName}`);
+                        setGoogleModalSubtitle(`Society Access Gate • Lat ${gate.coordinates[0].toFixed(5)}, Lng ${gate.coordinates[1].toFixed(5)}`);
+                        setIsGoogleModalOpen(true);
+                      }
+                    }}
+                  >
+                    <Tooltip direction="top" offset={[0, -20]} className="ward-tooltip">
+                      <div className="text-xs p-1">
+                        <div className="font-bold text-slate-900 flex items-center gap-1">
+                          <span>🚪</span>
+                          <span>{gate.name}</span>
+                        </div>
+                        <div className="text-[10px] text-slate-600 font-medium mt-0.5">
+                          {soc.shortName} • {gate.type.toUpperCase()} Gate • 24x7 Security
+                        </div>
+                        <div className="text-[9px] text-blue-600 font-bold mt-1">
+                          Click for Google Maps 360° & Sat-Nav
+                        </div>
+                      </div>
+                    </Tooltip>
+                  </Marker>
+                ))}
+              </React.Fragment>
+            );
+          })}
+
           {/* 3. Service-Gap Analysis Overlay (500m Buffers around Parks & Drains + Underserved Pockets) */}
           {layers.serviceGapBuffers && (
             <>
@@ -1291,6 +1563,19 @@ export const GisMap: React.FC = () => {
                   type="checkbox"
                   checked={layers.landUseZoning}
                   onChange={() => toggleLayer('landUseZoning')}
+                  className="rounded text-blue-600"
+                />
+              </label>
+
+              <label className="flex items-center justify-between text-slate-700 cursor-pointer font-semibold text-blue-800 bg-blue-50/70 p-1.5 rounded-lg border border-blue-200">
+                <span className="flex items-center gap-1.5">
+                  <span>🏘️</span>
+                  <span>Housing Societies & RWAs ({societies.length})</span>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={layers.housingSocieties}
+                  onChange={() => toggleLayer('housingSocieties')}
                   className="rounded text-blue-600"
                 />
               </label>

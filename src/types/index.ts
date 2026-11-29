@@ -170,6 +170,7 @@ export interface FilterState {
 export interface MapLayerVisibility {
   wardBoundaries: boolean;
   landUseZoning: boolean;
+  housingSocieties: boolean;
   assets: boolean;
   complaints: boolean;
   serviceGapBuffers: boolean;
@@ -282,4 +283,44 @@ export interface RealisticStateMilestone {
   nextCity?: string;
   distanceToNextKm?: number;
   authority?: string;
+}
+
+export interface SocietyGate {
+  id: string;
+  name: string;
+  coordinates: [number, number];
+  type: 'main' | 'emergency' | 'service';
+  security24x7: boolean;
+}
+
+export interface SocietyInternalAsset {
+  id: string;
+  name: string;
+  category: 'water' | 'power' | 'park' | 'security' | 'drain' | 'road';
+  coordinates: [number, number];
+  status: 'operational' | 'maintenance_required';
+  conditionNotes?: string;
+}
+
+export interface HousingSociety {
+  id: string;
+  name: string;
+  shortName: string;
+  registrationNo: string;
+  wardId: number;
+  wardName: string;
+  coordinates: [number, number]; // Centroid [lat, lng]
+  boundary: [number, number][]; // GeoJSON-like Polygon
+  totalPlots: number;
+  totalFlats: number;
+  estimatedResidents: number;
+  establishedYear: number;
+  rwaPresident: string;
+  rwaContactPhone: string;
+  infrastructureHealthScore: number; // 0 - 100%
+  color: string;
+  gates: SocietyGate[];
+  internalAssets: SocietyInternalAsset[];
+  description: string;
+  googleMapsPlaceQuery?: string;
 }
