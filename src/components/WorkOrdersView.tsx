@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useMunicipal } from '../context/MunicipalContext';
 import { WorkOrder, WorkOrderStatus } from '../types';
+import { SlaBadge } from './SlaBadge';
 import {
   ClipboardList,
   Clock,
@@ -8,16 +9,26 @@ import {
   FileCheck,
   Sparkles,
   LayoutGrid,
-  List
+  List,
+  CheckSquare,
+  Square,
+  Users,
+  AlertTriangle,
+  Calendar,
+  X,
+  Layers,
+  ArrowRight
 } from 'lucide-react';
 
 export const WorkOrdersView: React.FC = () => {
   const {
     workOrders,
     updateWorkOrderStatus,
+    bulkUpdateWorkOrders,
     setSelectedAsset,
     assets,
-    setActiveTab
+    setActiveTab,
+    addToast
   } = useMunicipal();
 
   const [viewMode, setViewMode] = useState<'kanban' | 'table'>('kanban');
@@ -27,7 +38,10 @@ export const WorkOrdersView: React.FC = () => {
   const [resolutionNote, setResolutionNote] = useState('');
   const [successToast, setSuccessToast] = useState<string | null>(null);
 
-  // Status Columns for Kanban
+  // Multi-select state
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+
+  // Columns for Kanban
   const columns: { id: WorkOrderStatus; title: string; badgeColor: string; headerBg: string }[] = [
     {
       id: 'pending_approval',
@@ -62,6 +76,22 @@ export const WorkOrdersView: React.FC = () => {
     return true;
   });
 
+  const toggleSelectOrder = (id: string) => {
+    setSelectedIds(prev =>
+      prev.includes(id) ? prev.filter(item => item !== id) : [...prev, id]
+    );
+  };
+
+  const handleSelectAllInColumn = (colId: WorkOrderStatus) => {
+    const colOrders = filteredOrders.filter(w => w.status === colId).map(w => w.id);
+    const allSelected = colOrders.every(id => selectedIds.includes(id));
+    if (allSelected) {
+      setSelectedIds(prev => prev.filter(id => !colOrders.includes(id)));
+    } else {
+      setSelectedIds(prev => Array.from(new Set([...prev, ...colOrders])));
+    }
+  };
+
   const handleAdvanceStatus = (order: WorkOrder, nextStatus: WorkOrderStatus) => {
     let note = '';
     if (nextStatus === 'assigned') {
@@ -77,7 +107,7 @@ export const WorkOrdersView: React.FC = () => {
     setResolutionNote('');
 
     if (nextStatus === 'resolved') {
-      setSuccessToast(`Work Order ${order.workOrderNumber} marked RESOLVED! Linked asset "${order.assetName}" on the GIS map has been automatically updated from Critical to GOOD.`);
+      setSuccessToast(`Work Order ${order.workOrderNumber} marked RESOLVED! Linked asset "${order.assetName}" on GIS map updated to GOOD.`);
       setTimeout(() => setSuccessToast(null), 6000);
     }
   };
@@ -95,8 +125,25 @@ export const WorkOrdersView: React.FC = () => {
     }
   };
 
+  // Bulk action handlers
+  const handleBulkAssign = async (contractor: string) => {
+    await bulkUpdateWorkOrders(selectedIds, 'assign_contractor', contractor);
+    setSelectedIds([]);
+  };
+
+  const handleBulkPriority = async (priority: string) => {
+    await bulkUpdateWorkOrders(selectedIds, 'set_priority', priority);
+    setSelectedIds([]);
+  };
+
+  const handleBulkDueDate = async (daysFromNow: number) => {
+    const newDueDate = new Date(Date.now() + daysFromNow * 86400000).toISOString();
+    await bulkUpdateWorkOrders(selectedIds, 'update_due_date', newDueDate);
+    setSelectedIds([]);
+  };
+
   return (
-    <div className="flex-1 flex flex-col h-full bg-white overflow-y-auto p-4 sm:p-6 space-y-5 bg-map-pattern">
+    <div className="flex-1 flex flex-col h-full bg-white overflow-y-auto p-4 sm:p-6 space-y-5 bg-map-pattern relative">
       {/* Success Notification Banner */}
       {successToast && (
         <div className="bg-emerald-50 border border-emerald-300 p-3.5 rounded-xl shadow-md flex items-center justify-between text-emerald-900 text-xs animate-slideDown">
@@ -117,41 +164,40 @@ export const WorkOrdersView: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4">
         <div>
           <div className="flex items-center gap-2">
-            <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2">
+            <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
               <ClipboardList className="w-6 h-6 text-blue-600" />
               <span>Automated Gap Analysis & Work Order Lifecycle</span>
-            </h2>
+            </h1>
             <span className="bg-blue-50 text-blue-700 text-xs font-mono font-bold px-2 py-0.5 rounded border border-blue-200">
               {workOrders.length} Work Orders
             </span>
           </div>
           <p className="text-xs text-slate-500 mt-1 font-medium">
-            Track municipal capital works from automated gap detection through contractor execution and GIS asset recovery.
+            Multi-select Kanban board with live SLA timers, bulk contractor dispatch, and automated GIS condition recovery.
           </p>
         </div>
 
         {/* Filter & View Switcher */}
         <div className="flex items-center gap-2.5 flex-wrap">
-          {/* Ward filter */}
           <select
             value={filterWard}
             onChange={e => setFilterWard(e.target.value === 'all' ? 'all' : Number(e.target.value))}
             className="bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-700 font-medium focus:border-blue-500 shadow-xs"
           >
-            <option value="all">All Wards</option>
+            <option value="all">All Wards (1–4)</option>
             <option value={1}>Ward 1: Kotwali</option>
             <option value={2}>Ward 2: Sanjay Complex</option>
             <option value={3}>Ward 3: Chakradhar Nagar</option>
             <option value={4}>Ward 4: Kabir Chowk</option>
           </select>
 
-          {/* Priority filter */}
           <select
             value={filterPriority}
             onChange={e => setFilterPriority(e.target.value)}
             className="bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-700 font-medium focus:border-blue-500 shadow-xs"
           >
             <option value="all">All Priorities</option>
+            <option value="critical">Critical Priority</option>
             <option value="high">High Priority</option>
             <option value="medium">Medium Priority</option>
             <option value="low">Low Priority</option>
@@ -182,9 +228,10 @@ export const WorkOrdersView: React.FC = () => {
       {/* Content Area */}
       {viewMode === 'kanban' ? (
         /* Kanban Board View */
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 items-start pb-6">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 items-start pb-20">
           {columns.map(col => {
             const ordersInCol = filteredOrders.filter(w => w.status === col.id);
+            const allColSelected = ordersInCol.length > 0 && ordersInCol.every(w => selectedIds.includes(w.id));
 
             return (
               <div
@@ -194,6 +241,17 @@ export const WorkOrdersView: React.FC = () => {
                 {/* Column Header */}
                 <div className="p-3.5 border-b border-slate-200/80 flex items-center justify-between bg-slate-50/70">
                   <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => handleSelectAllInColumn(col.id)}
+                      className="text-slate-400 hover:text-blue-600"
+                      title="Select all in column"
+                    >
+                      {allColSelected ? (
+                        <CheckSquare className="w-4 h-4 text-blue-600" />
+                      ) : (
+                        <Square className="w-4 h-4" />
+                      )}
+                    </button>
                     <span className="text-xs font-bold text-slate-900 tracking-wide">
                       {col.title}
                     </span>
@@ -212,23 +270,48 @@ export const WorkOrdersView: React.FC = () => {
                   ) : (
                     ordersInCol.map(order => {
                       const action = getNextStatusAction(order.status);
+                      const isSelected = selectedIds.includes(order.id);
 
                       return (
                         <div
                           key={order.id}
-                          className="bg-white border border-slate-200 hover:border-blue-400 rounded-xl p-3 shadow-xs hover:shadow-md transition text-xs space-y-2.5 relative group"
+                          onClick={() => toggleSelectOrder(order.id)}
+                          className={`bg-white border rounded-xl p-3 shadow-xs hover:shadow-md transition text-xs space-y-2.5 relative group cursor-pointer ${
+                            isSelected
+                              ? 'border-blue-500 ring-2 ring-blue-400 bg-blue-50/30'
+                              : 'border-slate-200 hover:border-blue-400'
+                          }`}
                         >
-                          <div className="flex items-center justify-between text-[10px]">
-                            <span className="font-mono text-blue-700 font-bold bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">
-                              {order.workOrderNumber}
-                            </span>
+                          {/* Card Header: Checkbox, Code, Priority & SLA Timer */}
+                          <div className="flex items-center justify-between gap-1.5 text-[10px]">
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="checkbox"
+                                checked={isSelected}
+                                onClick={e => e.stopPropagation()}
+                                onChange={e => {
+                                  e.stopPropagation();
+                                  toggleSelectOrder(order.id);
+                                }}
+                                className="rounded text-blue-600 focus:ring-blue-500 w-3.5 h-3.5 cursor-pointer"
+                              />
+                              <span className="font-mono text-blue-700 font-bold bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">
+                                {order.workOrderNumber}
+                              </span>
+                            </div>
+
                             <span className={`font-bold px-1.5 py-0.5 rounded capitalize ${
-                              order.priority === 'high'
+                              order.priority === 'critical' || order.priority === 'high'
                                 ? 'bg-red-50 text-red-700 border border-red-200'
                                 : 'bg-slate-100 text-slate-700'
                             }`}>
                               {order.priority}
                             </span>
+                          </div>
+
+                          {/* Live SLA Countdown Timer Badge */}
+                          <div className="pt-0.5">
+                            <SlaBadge dueDate={order.dueDate} status={order.status} />
                           </div>
 
                           <h4 className="font-bold text-slate-900 leading-tight">
@@ -239,7 +322,8 @@ export const WorkOrdersView: React.FC = () => {
                             <div className="flex items-center justify-between">
                               <span className="text-slate-500">Asset:</span>
                               <span
-                                onClick={() => {
+                                onClick={(e) => {
+                                  e.stopPropagation();
                                   const targetAsset = assets.find(a => a.id === order.assetId);
                                   if (targetAsset) {
                                     setSelectedAsset(targetAsset);
@@ -254,7 +338,7 @@ export const WorkOrdersView: React.FC = () => {
 
                             <div className="flex items-center justify-between">
                               <span className="text-slate-500">Budget:</span>
-                              <span className="font-bold text-blue-700">
+                              <span className="font-bold text-blue-700 font-mono">
                                 ₹{order.estimatedBudget.toLocaleString('en-IN')}
                               </span>
                             </div>
@@ -271,7 +355,10 @@ export const WorkOrdersView: React.FC = () => {
                           <div className="text-[10px] text-slate-400 pt-1 border-t border-slate-100 flex items-center justify-between">
                             <span>Logs: {order.progressLogs.length} updates</span>
                             <button
-                              onClick={() => setActiveModalOrder(order)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setActiveModalOrder(order);
+                              }}
                               className="text-blue-600 hover:underline font-bold"
                             >
                               Details →
@@ -281,7 +368,10 @@ export const WorkOrdersView: React.FC = () => {
                           {/* Transition Action Button */}
                           {action && (
                             <button
-                              onClick={() => handleAdvanceStatus(order, action.next)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleAdvanceStatus(order, action.next);
+                              }}
                               className={`w-full py-1.5 px-2.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs transition ${
                                 action.next === 'resolved'
                                   ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
@@ -303,12 +393,24 @@ export const WorkOrdersView: React.FC = () => {
         </div>
       ) : (
         /* Table View */
-        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm">
+        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm pb-20">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs text-slate-700">
               <thead className="bg-slate-50 text-[11px] uppercase tracking-wider text-slate-600 font-bold border-b border-slate-200">
                 <tr>
+                  <th className="py-3 px-3 w-8">
+                    <input
+                      type="checkbox"
+                      checked={filteredOrders.length > 0 && selectedIds.length === filteredOrders.length}
+                      onChange={() => {
+                        if (selectedIds.length === filteredOrders.length) setSelectedIds([]);
+                        else setSelectedIds(filteredOrders.map(w => w.id));
+                      }}
+                      className="rounded text-blue-600"
+                    />
+                  </th>
                   <th className="py-3 px-4">WO Number</th>
+                  <th className="py-3 px-4">SLA Countdown</th>
                   <th className="py-3 px-4">Work Order Title</th>
                   <th className="py-3 px-4">Linked Asset</th>
                   <th className="py-3 px-4">Ward</th>
@@ -321,10 +423,31 @@ export const WorkOrdersView: React.FC = () => {
               <tbody className="divide-y divide-slate-100">
                 {filteredOrders.map(order => {
                   const action = getNextStatusAction(order.status);
+                  const isSelected = selectedIds.includes(order.id);
+
                   return (
-                    <tr key={order.id} className="hover:bg-slate-50 transition">
+                    <tr
+                      key={order.id}
+                      onClick={() => toggleSelectOrder(order.id)}
+                      className={`cursor-pointer transition ${isSelected ? 'bg-blue-50/70' : 'hover:bg-slate-50'}`}
+                    >
+                      <td className="py-3 px-3">
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onClick={e => e.stopPropagation()}
+                          onChange={e => {
+                            e.stopPropagation();
+                            toggleSelectOrder(order.id);
+                          }}
+                          className="rounded text-blue-600 cursor-pointer"
+                        />
+                      </td>
                       <td className="py-3 px-4 font-mono font-bold text-blue-700">
                         {order.workOrderNumber}
+                      </td>
+                      <td className="py-3 px-4">
+                        <SlaBadge dueDate={order.dueDate} status={order.status} />
                       </td>
                       <td className="py-3 px-4 font-bold text-slate-900 max-w-xs">
                         {order.title}
@@ -342,7 +465,7 @@ export const WorkOrdersView: React.FC = () => {
                           {order.priority}
                         </span>
                       </td>
-                      <td className="py-3 px-4 font-black text-blue-700">
+                      <td className="py-3 px-4 font-black text-blue-700 font-mono">
                         ₹{order.estimatedBudget.toLocaleString('en-IN')}
                       </td>
                       <td className="py-3 px-4">
@@ -359,14 +482,20 @@ export const WorkOrdersView: React.FC = () => {
                       <td className="py-3 px-4">
                         <div className="flex items-center gap-2">
                           <button
-                            onClick={() => setActiveModalOrder(order)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setActiveModalOrder(order);
+                            }}
                             className="text-blue-600 hover:text-blue-800 font-bold"
                           >
                             Details
                           </button>
                           {action && (
                             <button
-                              onClick={() => handleAdvanceStatus(order, action.next)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleAdvanceStatus(order, action.next);
+                              }}
                               className="bg-blue-600 hover:bg-blue-700 text-white font-bold px-2.5 py-1 rounded text-[11px] transition shadow-xs"
                             >
                               Advance
@@ -380,6 +509,86 @@ export const WorkOrdersView: React.FC = () => {
               </tbody>
             </table>
           </div>
+        </div>
+      )}
+
+      {/* Floating Bulk Action Toolbar (PILLAR 3) */}
+      {selectedIds.length > 0 && (
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 bg-slate-900 text-white border border-slate-700 px-5 py-3 rounded-2xl shadow-2xl flex flex-wrap items-center gap-4 animate-slideUp text-xs backdrop-blur-md">
+          <div className="flex items-center gap-2 border-r border-slate-700 pr-3">
+            <span className="w-5 h-5 rounded-full bg-blue-600 text-white font-bold text-[11px] flex items-center justify-center">
+              {selectedIds.length}
+            </span>
+            <span className="font-bold">Work Orders Selected</span>
+          </div>
+
+          {/* Bulk Assign */}
+          <div className="flex items-center gap-1.5">
+            <span className="text-slate-400 text-[11px]">Assign:</span>
+            <select
+              onChange={e => {
+                if (e.target.value) handleBulkAssign(e.target.value);
+              }}
+              defaultValue=""
+              className="bg-slate-800 border border-slate-700 rounded-lg px-2 py-1 text-xs text-white focus:outline-none"
+            >
+              <option value="" disabled>Choose Contractor...</option>
+              <option value="Raigarh ULB Rapid Response Maintenance Gang">Rapid Response Gang</option>
+              <option value="Zone 1 PWD Civil Gang">Zone 1 PWD Civil Gang</option>
+              <option value="Electrical Maintenance Div 2">Electrical Maintenance Div 2</option>
+              <option value="District Public Health Engineering Squad">PHED Water Works Squad</option>
+            </select>
+          </div>
+
+          {/* Bulk Priority */}
+          <div className="flex items-center gap-1.5">
+            <span className="text-slate-400 text-[11px]">Priority:</span>
+            <select
+              onChange={e => {
+                if (e.target.value) handleBulkPriority(e.target.value);
+              }}
+              defaultValue=""
+              className="bg-slate-800 border border-slate-700 rounded-lg px-2 py-1 text-xs text-white focus:outline-none"
+            >
+              <option value="" disabled>Set Priority...</option>
+              <option value="critical">Critical</option>
+              <option value="high">High</option>
+              <option value="medium">Medium</option>
+              <option value="low">Low</option>
+            </select>
+          </div>
+
+          {/* Bulk Due Date */}
+          <div className="flex items-center gap-1.5">
+            <span className="text-slate-400 text-[11px]">Due Date:</span>
+            <button
+              onClick={() => handleBulkDueDate(1)}
+              className="bg-slate-800 hover:bg-slate-700 px-2.5 py-1 rounded-lg border border-slate-700 font-medium"
+            >
+              +24h
+            </button>
+            <button
+              onClick={() => handleBulkDueDate(3)}
+              className="bg-slate-800 hover:bg-slate-700 px-2.5 py-1 rounded-lg border border-slate-700 font-medium"
+            >
+              +3 Days
+            </button>
+            <button
+              onClick={() => handleBulkDueDate(7)}
+              className="bg-slate-800 hover:bg-slate-700 px-2.5 py-1 rounded-lg border border-slate-700 font-medium"
+            >
+              +1 Week
+            </button>
+          </div>
+
+          {/* Dismiss */}
+          <button
+            onClick={() => setSelectedIds([])}
+            className="text-slate-400 hover:text-white p-1 ml-2"
+            title="Deselect all"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
       )}
 
@@ -398,99 +607,63 @@ export const WorkOrdersView: React.FC = () => {
               </div>
               <button
                 onClick={() => setActiveModalOrder(null)}
-                className="text-slate-400 hover:text-slate-700 p-1 rounded-lg"
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
               >
                 ✕
               </button>
             </div>
 
-            <div className="space-y-2 text-xs">
-              <p className="text-slate-700 leading-relaxed bg-slate-50 p-3 rounded-xl border border-slate-200">
-                {activeModalOrder.description}
-              </p>
-
-              <div className="grid grid-cols-2 gap-2 text-slate-800">
-                <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200">
-                  <span className="text-[10px] text-slate-500 block">Assigned Contractor</span>
+            <div className="space-y-3 text-xs">
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Asset:</span>
+                  <span className="font-bold text-slate-900">{activeModalOrder.assetName}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Ward:</span>
+                  <span className="font-bold text-slate-900">{activeModalOrder.wardName}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Estimated Budget:</span>
+                  <span className="font-bold text-blue-700 font-mono">₹{activeModalOrder.estimatedBudget.toLocaleString('en-IN')}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Assigned Contractor:</span>
                   <span className="font-bold text-slate-900">{activeModalOrder.assignedContractor}</span>
                 </div>
-                <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200">
-                  <span className="text-[10px] text-slate-500 block">Engineer In-Charge</span>
-                  <span className="font-bold text-slate-900">{activeModalOrder.engineerInCharge}</span>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Due Date:</span>
+                  <span className="font-bold text-slate-900">{new Date(activeModalOrder.dueDate).toLocaleDateString()}</span>
                 </div>
-                <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200">
-                  <span className="text-[10px] text-slate-500 block">Sanctioned Budget</span>
-                  <span className="font-black text-blue-700">₹{activeModalOrder.estimatedBudget.toLocaleString('en-IN')}</span>
-                </div>
-                <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200">
-                  <span className="text-[10px] text-slate-500 block">Due Date</span>
-                  <span className="font-bold text-slate-900">{activeModalOrder.dueDate}</span>
+              </div>
+
+              {/* Progress Timeline */}
+              <div>
+                <h4 className="font-bold text-slate-800 mb-2">Audit Log Timeline</h4>
+                <div className="space-y-2 border-l-2 border-blue-500 ml-2 pl-3">
+                  {activeModalOrder.progressLogs.map((log, i) => (
+                    <div key={i} className="relative space-y-0.5">
+                      <span className="absolute -left-[19px] top-1 w-2.5 h-2.5 rounded-full bg-blue-600 ring-2 ring-white" />
+                      <div className="flex items-center gap-2 text-[10px] text-slate-400 font-mono">
+                        <span>{log.timestamp}</span>
+                        <span>•</span>
+                        <span className="font-bold text-slate-700">{log.updatedBy} ({log.role})</span>
+                      </div>
+                      <p className="text-xs text-slate-800 font-medium">{log.note}</p>
+                    </div>
+                  ))}
                 </div>
               </div>
             </div>
 
-            {/* Audit Trail / Progress Logs */}
-            <div className="space-y-2">
-              <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
-                <Clock className="w-3.5 h-3.5 text-blue-600" />
-                Audit Trail & Field Progression History
-              </h4>
-              <div className="space-y-2 border-l-2 border-slate-200 pl-3 ml-1.5">
-                {activeModalOrder.progressLogs.map((log, idx) => (
-                  <div key={idx} className="relative text-xs space-y-0.5">
-                    <span className="w-2.5 h-2.5 rounded-full bg-blue-600 absolute -left-[19px] top-1 ring-4 ring-white" />
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-[10px] text-slate-500">{log.timestamp}</span>
-                      <span className="capitalize text-[10px] font-bold text-blue-800 bg-blue-50 px-1.5 py-0.2 rounded border border-blue-200">
-                        {log.status.replace('_', ' ')}
-                      </span>
-                    </div>
-                    <div className="text-slate-800 font-medium">{log.note}</div>
-                    <div className="text-[10px] text-slate-500">
-                      Logged by {log.updatedBy} ({log.role})
-                    </div>
-                  </div>
-                ))}
-              </div>
+            <div className="flex justify-end pt-2 border-t border-slate-100">
+              <button
+                onClick={() => setActiveModalOrder(null)}
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs"
+              >
+                Close
+              </button>
             </div>
-
-            {/* Next Action in Modal */}
-            {activeModalOrder.status !== 'resolved' && (
-              <div className="pt-2 border-t border-slate-200 space-y-2">
-                {activeModalOrder.status === 'in_progress' && (
-                  <div>
-                    <label className="text-[11px] font-bold text-slate-800 block mb-1">
-                      Final Field Quality Inspection Note:
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="e.g., Road resurfacing verified with IRI test. 100% compliant."
-                      value={resolutionNote}
-                      onChange={e => setResolutionNote(e.target.value)}
-                      className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-xs text-slate-900 focus:border-blue-500 focus:bg-white"
-                    />
-                  </div>
-                )}
-
-                {(() => {
-                  const action = getNextStatusAction(activeModalOrder.status);
-                  if (!action) return null;
-                  return (
-                    <button
-                      onClick={() => handleAdvanceStatus(activeModalOrder, action.next)}
-                      className={`w-full py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition shadow-md ${
-                        action.next === 'resolved'
-                          ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                          : 'bg-blue-600 hover:bg-blue-700 text-white'
-                      }`}
-                    >
-                      {action.icon}
-                      <span>{action.label}</span>
-                    </button>
-                  );
-                })()}
-              </div>
-            )}
           </div>
         </div>
       )}

@@ -1,6 +1,7 @@
 import React from 'react';
 import { useMunicipal } from '../context/MunicipalContext';
 import { AppTab } from '../types';
+import { t } from '../i18n/translations';
 import {
   Layers,
   Database,
@@ -11,9 +12,10 @@ import {
   ChevronLeft,
   ChevronRight,
   ShieldCheck,
-  MapPin,
-  Sparkles,
-  Info
+  FileCheck2,
+  Settings,
+  History,
+  Sparkles
 } from 'lucide-react';
 
 export const SidebarRail: React.FC = () => {
@@ -24,12 +26,24 @@ export const SidebarRail: React.FC = () => {
     toggleNavCollapse,
     workOrders,
     complaints,
-    assets
+    assets,
+    importBatches,
+    language,
+    role
   } = useMunicipal();
 
   const criticalGapsCount = assets.filter(a => a.isHighPriorityGap).length;
   const activeWorkOrdersCount = workOrders.filter(w => w.status !== 'resolved').length;
   const openComplaintsCount = complaints.filter(c => c.status !== 'Resolved').length;
+  
+  // Pending approvals (High cost > 25k or pending approval or awaiting closure)
+  const pendingApprovalsCount = workOrders.filter(
+    w => w.approvalStatus === 'PENDING_APPROVAL' || 
+         ((w.estimatedCost || w.budget || 0) > 25000 && w.approvalStatus !== 'APPROVED') ||
+         (w.status === 'resolved' && w.approvalStatus !== 'APPROVED')
+  ).length;
+
+  const activeBatchesCount = importBatches.filter(b => b.status === 'ACTIVE').length;
 
   const navItems: {
     id: AppTab;
@@ -41,7 +55,7 @@ export const SidebarRail: React.FC = () => {
   }[] = [
     {
       id: 'map',
-      label: 'GIS Command Map',
+      label: t('nav_map', language),
       icon: Layers,
       badge: criticalGapsCount > 0 ? `${criticalGapsCount} Gaps` : undefined,
       badgeColor: 'bg-red-500 text-white',
@@ -49,7 +63,7 @@ export const SidebarRail: React.FC = () => {
     },
     {
       id: 'registry',
-      label: 'Asset Registry',
+      label: t('nav_registry', language),
       icon: Database,
       badge: assets.length,
       badgeColor: 'bg-slate-200 text-slate-700',
@@ -57,7 +71,7 @@ export const SidebarRail: React.FC = () => {
     },
     {
       id: 'work_orders',
-      label: 'Work Orders & Dispatch',
+      label: t('nav_work_orders', language),
       icon: ClipboardList,
       badge: activeWorkOrdersCount,
       badgeColor: 'bg-blue-600 text-white',
@@ -65,23 +79,45 @@ export const SidebarRail: React.FC = () => {
     },
     {
       id: 'complaints',
-      label: 'Citizen Service Desk',
+      label: t('nav_complaints', language),
       icon: MessageSquareWarning,
       badge: openComplaintsCount,
       badgeColor: 'bg-amber-500 text-white',
       desc: 'Public grievances & spatial linking'
     },
     {
+      id: 'approvals',
+      label: t('nav_approvals', language),
+      icon: FileCheck2,
+      badge: pendingApprovalsCount > 0 ? pendingApprovalsCount : undefined,
+      badgeColor: 'bg-purple-600 text-white animate-pulse',
+      desc: 'Commissioner High-Cost Sign-Offs & Closures'
+    },
+    {
       id: 'field_survey',
-      label: 'Field Survey Mode',
+      label: t('nav_field_survey', language),
       icon: Camera,
       desc: 'Mobile-responsive GPS audit tool'
     },
     {
       id: 'analytics',
-      label: 'Pilot Impact & Baseline',
+      label: t('nav_analytics', language),
       icon: BarChart3,
       desc: 'Before/After municipal turnaround metrics'
+    },
+    {
+      id: 'import_history',
+      label: t('nav_import_history', language),
+      icon: History,
+      badge: activeBatchesCount > 0 ? activeBatchesCount : undefined,
+      badgeColor: 'bg-slate-700 text-slate-200',
+      desc: 'CSV Lineage & One-Click Rollback'
+    },
+    {
+      id: 'settings',
+      label: t('nav_settings', language),
+      icon: Settings,
+      desc: 'Ward baselines, thresholds & system configs'
     }
   ];
 
@@ -92,7 +128,7 @@ export const SidebarRail: React.FC = () => {
       }`}
     >
       {/* Top Nav Items */}
-      <div className="p-2 space-y-1">
+      <div className="p-2 space-y-1 overflow-y-auto">
         {navItems.map(item => {
           const Icon = item.icon;
           const isActive = activeTab === item.id;
@@ -134,9 +170,9 @@ export const SidebarRail: React.FC = () => {
                 </div>
               )}
 
-              {/* Tooltip on collapsed rail */}
+              {/* Tooltip badge on collapsed rail */}
               {isNavCollapsed && item.badge !== undefined && (
-                <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-red-500 ring-2 ring-white" />
+                <span className="absolute top-1 right-1 w-2.5 h-2.5 rounded-full bg-red-500 ring-2 ring-white" />
               )}
             </button>
           );
@@ -152,7 +188,7 @@ export const SidebarRail: React.FC = () => {
               <span>Raigarh Live Pilot</span>
             </div>
             <p className="text-[10px] text-teal-700 leading-tight">
-              4 Pilot Wards • 28 Mapped Assets • 100% GIS Coverage
+              4 Pilot Wards • 27+ Mapped Assets • SQLite Live Sync
             </p>
           </div>
         )}

@@ -9,6 +9,9 @@ import { WorkOrdersView } from './components/WorkOrdersView';
 import { CitizenPortalView } from './components/CitizenPortalView';
 import { FieldSurveyView } from './components/FieldSurveyView';
 import { ImpactDashboard } from './components/ImpactDashboard';
+import { CommissionerApprovalQueue } from './components/CommissionerApprovalQueue';
+import { ImportHistoryView } from './components/ImportHistoryView';
+import { AdminSettingsView } from './components/AdminSettingsView';
 import { FieldSurveyModal } from './components/FieldSurveyModal';
 import { CitizenAuthModal } from './components/CitizenAuthModal';
 import { CommandPalette } from './components/CommandPalette';
@@ -48,9 +51,15 @@ const MainLayout: React.FC = () => {
 
           {activeTab === 'complaints' && <CitizenPortalView />}
 
+          {activeTab === 'approvals' && <CommissionerApprovalQueue />}
+
           {activeTab === 'field_survey' && <FieldSurveyView />}
 
           {activeTab === 'analytics' && <ImpactDashboard />}
+
+          {activeTab === 'import_history' && <ImportHistoryView />}
+
+          {activeTab === 'settings' && <AdminSettingsView />}
         </main>
       </div>
 

@@ -59,9 +59,11 @@ import {
   TrendingUp,
   Info,
   ChevronDown,
-  ExternalLink
+  ExternalLink,
+  Table
 } from 'lucide-react';
 import { GoogleMapsModal, GoogleMapsIcon } from './GoogleMapsModal';
+import { WardPerformanceMatrix } from './WardPerformanceMatrix';
 
 // Map Click Listener Component
 const MapClickHandler: React.FC<{ onMapClick: (lat: number, lng: number) => void }> = ({ onMapClick }) => {
@@ -488,13 +490,16 @@ export const GisMap: React.FC = () => {
     findWardForCoordinates,
     findNearestAsset,
     openSurveyModal,
-    role
+    role,
+    bufferRadius,
+    setBufferRadius
   } = useMunicipal();
 
   const [clickedLocation, setClickedLocation] = useState<[number, number] | null>(null);
   const [detectedWard, setDetectedWard] = useState<WardInfo | null>(null);
   const [nearestAssetInfo, setNearestAssetInfo] = useState<{ asset: MunicipalAsset; distanceMeters: number } | null>(null);
   const [showLayerPanel, setShowLayerPanel] = useState(false);
+  const [showWardMatrix, setShowWardMatrix] = useState(true);
 
   // Google Maps State & Modal
   const [isGoogleModalOpen, setIsGoogleModalOpen] = useState(false);
@@ -550,8 +555,8 @@ export const GisMap: React.FC = () => {
   // Basemap Tile Configurations (Zero API Key required)
   const basemapUrls: Record<string, { url: string; attribution: string; className: string; subdomains?: string[] }> = {
     civic_light: {
-      url: "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png",
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
+      url: "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
       className: "civic-light-tiles"
     },
     google_streets: {
@@ -914,6 +919,19 @@ export const GisMap: React.FC = () => {
               Blueprint
             </button>
           </div>
+
+          <button
+            onClick={() => setShowWardMatrix(prev => !prev)}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border transition ${
+              showWardMatrix
+                ? 'bg-slate-800 text-white border-slate-900 shadow-xs'
+                : 'bg-white text-slate-700 border-slate-300 hover:border-slate-500 hover:text-slate-900'
+            }`}
+            title="Toggle Side-by-Side Ward Ranking & Performance Matrix"
+          >
+            <Table className="w-3.5 h-3.5" />
+            <span>Ward Matrix</span>
+          </button>
 
           <button
             onClick={() => setShowLayerPanel(prev => !prev)}
@@ -1290,15 +1308,15 @@ export const GisMap: React.FC = () => {
             );
           })}
 
-          {/* 3. Service-Gap Analysis Overlay (500m Buffers around Parks & Drains + Underserved Pockets) */}
+          {/* 3. Service-Gap Analysis Overlay (Adjustable Buffers around Parks & Drains + Underserved Pockets) */}
           {layers.serviceGapBuffers && (
             <>
-              {/* 500m Buffers around Parks */}
+              {/* Dynamic Buffers around Parks */}
               {assets.filter(a => a.category === 'park').map(park => (
                 <Circle
                   key={`buffer-park-${park.id}`}
                   center={park.coordinates}
-                  radius={500}
+                  radius={bufferRadius}
                   pathOptions={{
                     color: '#10B981',
                     weight: 1.5,
@@ -1309,18 +1327,18 @@ export const GisMap: React.FC = () => {
                 >
                   <Tooltip sticky className="ward-tooltip">
                     <div className="text-[10px] font-mono font-bold text-emerald-800">
-                      500m Civic Park Access Buffer: {park.name}
+                      {bufferRadius === 1000 ? '1 km' : `${bufferRadius}m`} Civic Park Access Buffer: {park.name}
                     </div>
                   </Tooltip>
                 </Circle>
               ))}
 
-              {/* 300m Stormwater Drain Catchment Buffers */}
+              {/* Stormwater Drain Catchment Buffers */}
               {assets.filter(a => a.category === 'drain').map(drain => (
                 <Circle
                   key={`buffer-drain-${drain.id}`}
                   center={drain.coordinates}
-                  radius={300}
+                  radius={Math.round(bufferRadius * 0.6)}
                   pathOptions={{
                     color: '#0284C7',
                     weight: 1.5,
@@ -1334,7 +1352,7 @@ export const GisMap: React.FC = () => {
               {/* Underserved Residential Pocket Gap Highlight */}
               <Circle
                 center={[21.9080, 83.3980]}
-                radius={420}
+                radius={Math.round(bufferRadius * 0.85)}
                 pathOptions={{
                   color: '#F59E0B',
                   weight: 2,
@@ -1600,15 +1618,41 @@ export const GisMap: React.FC = () => {
                 />
               </label>
 
-              <label className="flex items-center justify-between text-slate-700 cursor-pointer font-semibold text-emerald-800 bg-emerald-50/60 p-1.5 rounded-lg border border-emerald-200">
-                <span>500m Service-Gap Buffers</span>
-                <input
-                  type="checkbox"
-                  checked={layers.serviceGapBuffers}
-                  onChange={() => toggleLayer('serviceGapBuffers')}
-                  className="rounded text-emerald-600"
-                />
-              </label>
+              <div className="bg-emerald-50/70 p-2 rounded-lg border border-emerald-200 space-y-1.5 text-xs">
+                <label className="flex items-center justify-between text-emerald-900 cursor-pointer font-semibold">
+                  <span>Service-Gap Buffers ({bufferRadius === 1000 ? '1 km' : `${bufferRadius}m`})</span>
+                  <input
+                    type="checkbox"
+                    checked={layers.serviceGapBuffers}
+                    onChange={() => toggleLayer('serviceGapBuffers')}
+                    className="rounded text-emerald-600"
+                  />
+                </label>
+                {layers.serviceGapBuffers && (
+                  <div className="pt-1 border-t border-emerald-200/60">
+                    <div className="text-[10px] font-mono text-emerald-800 font-bold mb-1 flex items-center justify-between">
+                      <span>Adjust Buffer Radius:</span>
+                      <span className="text-emerald-700 font-mono font-bold">{bufferRadius === 1000 ? '1,000m' : `${bufferRadius}m`}</span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {([300, 500, 1000] as const).map(r => (
+                        <button
+                          key={r}
+                          type="button"
+                          onClick={() => setBufferRadius(r)}
+                          className={`py-1 px-1 rounded text-[10px] font-bold transition text-center border ${
+                            bufferRadius === r
+                              ? 'bg-emerald-600 text-white border-emerald-700 shadow-2xs'
+                              : 'bg-white text-slate-700 border-slate-200 hover:bg-emerald-50'
+                          }`}
+                        >
+                          {r === 1000 ? '1 km' : `${r}m`}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* 3D Realistic Elements */}
@@ -1788,6 +1832,9 @@ export const GisMap: React.FC = () => {
           subtitle={googleModalSubtitle}
         />
       </div>
+
+      {/* Side-by-Side Ward Ranking & Performance Matrix */}
+      {showWardMatrix && <WardPerformanceMatrix />}
     </div>
   );
 };

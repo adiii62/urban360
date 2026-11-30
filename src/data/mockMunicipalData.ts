@@ -12,6 +12,8 @@ export const INITIAL_WARDS: WardInfo[] = [
     areaSqKm: 1.45,
     populationDensity: 14200,
     healthScore: 78,
+    baselineAvgResolutionDays: 14.0,
+    monthlyBudgetInr: 2500000,
     color: "#3B82F6", // Blue
     boundary: [
       [21.8950, 83.3880],
@@ -30,6 +32,8 @@ export const INITIAL_WARDS: WardInfo[] = [
     areaSqKm: 1.80,
     populationDensity: 16800,
     healthScore: 61,
+    baselineAvgResolutionDays: 16.5,
+    monthlyBudgetInr: 3200000,
     color: "#F59E0B", // Amber
     boundary: [
       [21.9030, 83.3910],
@@ -48,6 +52,8 @@ export const INITIAL_WARDS: WardInfo[] = [
     areaSqKm: 2.30,
     populationDensity: 9600,
     healthScore: 52,
+    baselineAvgResolutionDays: 18.0,
+    monthlyBudgetInr: 2800000,
     color: "#EF4444", // Crimson
     boundary: [
       [21.8935, 83.3970],
@@ -67,6 +73,8 @@ export const INITIAL_WARDS: WardInfo[] = [
     areaSqKm: 2.10,
     populationDensity: 8100,
     healthScore: 84,
+    baselineAvgResolutionDays: 11.5,
+    monthlyBudgetInr: 2200000,
     color: "#10B981", // Emerald
     boundary: [
       [21.8860, 83.3870],

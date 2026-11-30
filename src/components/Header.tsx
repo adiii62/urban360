@@ -2,6 +2,8 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useMunicipal } from '../context/MunicipalContext';
 import { UserRole } from '../types';
 import { Logo360 } from './Logo360';
+import { t } from '../i18n/translations';
+import { exportCouncilExcel, exportCouncilPdf } from '../utils/councilExport';
 import {
   Search,
   Bell,
@@ -21,7 +23,11 @@ import {
   Sliders,
   LogOut,
   MapPin,
-  X
+  X,
+  FileSpreadsheet,
+  FileText,
+  Download,
+  Languages
 } from 'lucide-react';
 
 export const Header: React.FC = () => {
@@ -29,6 +35,7 @@ export const Header: React.FC = () => {
     role,
     setRole,
     pilotCity,
+    resetPilotDemoData,
     resetAllData,
     notifications,
     unreadNotificationCount,
@@ -38,6 +45,11 @@ export const Header: React.FC = () => {
     setFlyToLocation,
     setSelectedAsset,
     assets,
+    wards,
+    complaints,
+    workOrders,
+    language,
+    setLanguage,
     setIsCommandPaletteOpen,
     currentCitizen,
     openCitizenAuthModal,
@@ -46,8 +58,10 @@ export const Header: React.FC = () => {
 
   const [isNotifOpen, setIsNotifOpen] = useState(false);
   const [isRoleDropdownOpen, setIsRoleDropdownOpen] = useState(false);
+  const [isExportDropdownOpen, setIsExportDropdownOpen] = useState(false);
   const notifRef = useRef<HTMLDivElement>(null);
   const roleRef = useRef<HTMLDivElement>(null);
+  const exportRef = useRef<HTMLDivElement>(null);
 
   // Close dropdowns on outside click
   useEffect(() => {
@@ -57,6 +71,9 @@ export const Header: React.FC = () => {
       }
       if (roleRef.current && !roleRef.current.contains(event.target as Node)) {
         setIsRoleDropdownOpen(false);
+      }
+      if (exportRef.current && !exportRef.current.contains(event.target as Node)) {
+        setIsExportDropdownOpen(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -75,43 +92,90 @@ export const Header: React.FC = () => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [setIsCommandPaletteOpen]);
 
-  const roleLabels: Record<UserRole, { title: string; short: string; badge: string; color: string; icon: React.ReactNode }> = {
+  const roleLabels: Record<string, { title: string; short: string; badge: string; color: string; icon: React.ReactNode; desc: string }> = {
+    ADMIN_COMMISSIONER: {
+      title: "Municipal Commissioner",
+      short: "Commissioner",
+      badge: "Full Admin",
+      color: "bg-blue-50 text-blue-800 border-blue-200",
+      icon: <Building2 className="w-3.5 h-3.5 text-blue-600" />,
+      desc: "Full analytics, executive approvals & municipal budget"
+    },
     commissioner: {
       title: "Municipal Commissioner",
       short: "Commissioner",
       badge: "Full Admin",
       color: "bg-blue-50 text-blue-800 border-blue-200",
-      icon: <Building2 className="w-3.5 h-3.5 text-blue-600" />
+      icon: <Building2 className="w-3.5 h-3.5 text-blue-600" />,
+      desc: "Full analytics, executive approvals & municipal budget"
     },
-    town_planner: {
-      title: "Chief Town Planner",
-      short: "Town Planner",
-      badge: "Zoning & GIS",
-      color: "bg-indigo-50 text-indigo-800 border-indigo-200",
-      icon: <Compass className="w-3.5 h-3.5 text-indigo-600" />
+    FIELD_ENGINEER: {
+      title: "Ward Field Engineer",
+      short: "Field Engineer",
+      badge: "Execution Mode",
+      color: "bg-amber-50 text-amber-800 border-amber-200",
+      icon: <HardHat className="w-3.5 h-3.5 text-amber-600" />,
+      desc: "Daily assigned tasks, field audit & ground-truthing"
     },
     field_engineer: {
       title: "Ward Field Engineer",
       short: "Field Engineer",
       badge: "Execution Mode",
       color: "bg-amber-50 text-amber-800 border-amber-200",
-      icon: <HardHat className="w-3.5 h-3.5 text-amber-600" />
+      icon: <HardHat className="w-3.5 h-3.5 text-amber-600" />,
+      desc: "Daily assigned tasks, field audit & ground-truthing"
+    },
+    TOWN_PLANNER: {
+      title: "Chief Town Planner",
+      short: "Town Planner",
+      badge: "Zoning & GIS",
+      color: "bg-indigo-50 text-indigo-800 border-indigo-200",
+      icon: <Compass className="w-3.5 h-3.5 text-indigo-600" />,
+      desc: "Zoning analysis, service gap buffers & land allocation"
+    },
+    town_planner: {
+      title: "Chief Town Planner",
+      short: "Town Planner",
+      badge: "Zoning & GIS",
+      color: "bg-indigo-50 text-indigo-800 border-indigo-200",
+      icon: <Compass className="w-3.5 h-3.5 text-indigo-600" />,
+      desc: "Zoning analysis, service gap buffers & land allocation"
+    },
+    CITIZEN_DESK: {
+      title: "Citizen Helpdesk Officer",
+      short: "Citizen Helpdesk",
+      badge: "Grievance Desk",
+      color: "bg-teal-50 text-teal-800 border-teal-200",
+      icon: <Users className="w-3.5 h-3.5 text-teal-600" />,
+      desc: "Incoming public grievances, auto-linking & SLA tracking"
     },
     citizen_helpdesk: {
       title: "Citizen Helpdesk Officer",
       short: "Citizen Helpdesk",
       badge: "Grievance Desk",
       color: "bg-teal-50 text-teal-800 border-teal-200",
-      icon: <Users className="w-3.5 h-3.5 text-teal-600" />
+      icon: <Users className="w-3.5 h-3.5 text-teal-600" />,
+      desc: "Incoming public grievances, auto-linking & SLA tracking"
     },
     citizen: {
       title: "Citizen Public Portal",
       short: "Citizen",
       badge: "Public View",
       color: "bg-emerald-50 text-emerald-800 border-emerald-200",
-      icon: <UserCheck className="w-3.5 h-3.5 text-emerald-600" />
+      icon: <UserCheck className="w-3.5 h-3.5 text-emerald-600" />,
+      desc: "Public transparency, report local issues & track complaints"
     }
   };
+
+  const currentRoleInfo = roleLabels[role] || roleLabels.ADMIN_COMMISSIONER;
+
+  const selectableRoles: UserRole[] = [
+    'ADMIN_COMMISSIONER',
+    'FIELD_ENGINEER',
+    'TOWN_PLANNER',
+    'CITIZEN_DESK',
+    'citizen'
+  ];
 
   const handleNotificationClick = (notif: typeof notifications[0]) => {
     markNotificationRead(notif.id);
@@ -142,11 +206,11 @@ export const Header: React.FC = () => {
                 Urban<span className="text-sky-400">360</span>
               </span>
               <span className="bg-sky-500/20 text-sky-300 text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border border-sky-400/30 tracking-wider">
-                GIS CMD
+                SQLITE LIVE
               </span>
             </div>
             <div className="text-[10px] text-slate-400 font-mono tracking-tight hidden sm:block">
-              Municipal Asset & Infrastructure Intelligence
+              {t('app_subtitle', language)}
             </div>
           </div>
         </div>
@@ -160,7 +224,7 @@ export const Header: React.FC = () => {
             <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
           </span>
           <span className="font-mono text-[11px] font-semibold text-slate-200">
-            PILOT: WARD 01–04 • LIVE SYNC
+            {t('pilot_badge', language)}
           </span>
           <span className="text-[10px] text-slate-400 border-l border-slate-700 pl-2">
             Raigarh Municipal Corp
@@ -177,7 +241,7 @@ export const Header: React.FC = () => {
           <div className="flex items-center gap-2 truncate">
             <Search className="w-3.5 h-3.5 text-slate-400 group-hover:text-sky-400 transition" />
             <span className="truncate text-slate-300 font-normal">
-              Quick jump: Ward, Asset Code, Street, Ticket...
+              {t('cmd_search_placeholder', language)}
             </span>
           </div>
           <div className="flex items-center gap-1 font-mono text-[10px] bg-slate-900/80 border border-slate-700 text-slate-400 px-1.5 py-0.5 rounded shrink-0">
@@ -186,8 +250,71 @@ export const Header: React.FC = () => {
         </button>
       </div>
 
-      {/* Right Controls: Role Switcher Pill + Notifications + Demo Reset */}
+      {/* Right Controls: Council Report + Language + Role Switcher + Alerts + Demo Reset */}
       <div className="flex items-center gap-2 shrink-0">
+        {/* Council Meeting Report Export Dropdown */}
+        <div className="relative" ref={exportRef}>
+          <button
+            onClick={() => setIsExportDropdownOpen(prev => !prev)}
+            className="flex items-center gap-1.5 bg-teal-900/40 hover:bg-teal-800/60 border border-teal-500/30 px-2.5 py-1 rounded-lg text-xs font-medium text-teal-300 hover:text-white transition shadow-xs"
+            title="Download Official Council Meeting Exports"
+          >
+            <Download className="w-3.5 h-3.5 text-teal-400" />
+            <span className="hidden sm:inline font-medium text-[11px]">{t('export_council_report', language)}</span>
+            <ChevronDown className="w-3 h-3 text-teal-400" />
+          </button>
+
+          {isExportDropdownOpen && (
+            <div className="absolute right-0 mt-1.5 w-64 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl z-50 overflow-hidden py-1">
+              <div className="px-3 py-1.5 border-b border-slate-800 text-[10px] font-mono uppercase tracking-wider text-slate-400">
+                Official Municipal Reports
+              </div>
+              <button
+                onClick={() => {
+                  exportCouncilExcel(wards, assets, complaints, workOrders);
+                  setIsExportDropdownOpen(false);
+                }}
+                className="w-full px-3 py-2 text-left flex items-center gap-2.5 text-xs text-slate-200 hover:bg-slate-800 hover:text-white transition"
+              >
+                <div className="p-1 rounded bg-emerald-950/80 border border-emerald-700 text-emerald-400">
+                  <FileSpreadsheet className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className="font-semibold">{t('export_excel', language)}</div>
+                  <div className="text-[10px] text-slate-400">Multi-sheet SLA, Budget & Assets</div>
+                </div>
+              </button>
+              <button
+                onClick={() => {
+                  exportCouncilPdf(wards, assets, complaints, workOrders);
+                  setIsExportDropdownOpen(false);
+                }}
+                className="w-full px-3 py-2 text-left flex items-center gap-2.5 text-xs text-slate-200 hover:bg-slate-800 hover:text-white transition"
+              >
+                <div className="p-1 rounded bg-red-950/80 border border-red-700 text-red-400">
+                  <FileText className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className="font-semibold">{t('export_pdf', language)}</div>
+                  <div className="text-[10px] text-slate-400">Executive brief for Council Meeting</div>
+                </div>
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Bilingual Toggle Button (EN | हिं) */}
+        <button
+          onClick={() => setLanguage(language === 'en' ? 'hi' : 'en')}
+          className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2 py-1 rounded-lg text-xs font-semibold text-slate-300 hover:text-white transition"
+          title={`Switch language to ${language === 'en' ? 'हिन्दी (Hindi)' : 'English'}`}
+        >
+          <Languages className="w-3.5 h-3.5 text-sky-400" />
+          <span className="font-mono text-[11px] font-bold">
+            {language === 'en' ? 'हिं' : 'EN'}
+          </span>
+        </button>
+
         {/* Role Switcher Pill */}
         <div className="relative" ref={roleRef}>
           <button
@@ -196,53 +323,54 @@ export const Header: React.FC = () => {
             title="Switch Operational Role"
           >
             <span className="p-1 rounded bg-slate-900 border border-slate-700/80">
-              {roleLabels[role]?.icon}
+              {currentRoleInfo.icon}
             </span>
             <span className="hidden sm:inline font-semibold">
-              {roleLabels[role]?.short}
+              {currentRoleInfo.short}
             </span>
             <span className="hidden xl:inline text-[10px] font-mono text-sky-400 bg-sky-950/60 px-1.5 py-0.2 rounded border border-sky-800/40">
-              {roleLabels[role]?.badge}
+              {currentRoleInfo.badge}
             </span>
             <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
           </button>
 
           {isRoleDropdownOpen && (
-            <div className="absolute right-0 mt-1.5 w-64 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl z-50 overflow-hidden py-1">
-              <div className="px-3 py-1.5 border-b border-slate-800 text-[10px] font-mono uppercase tracking-wider text-slate-400">
-                Operational Role Switcher (RBAC)
+            <div className="absolute right-0 mt-1.5 w-72 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl z-50 overflow-hidden py-1">
+              <div className="px-3 py-1.5 border-b border-slate-800 text-[10px] font-mono uppercase tracking-wider text-slate-400 flex items-center justify-between">
+                <span>Operational Role Switcher (RBAC)</span>
+                <span className="text-sky-400 font-mono">SQLite Session</span>
               </div>
-              {(['commissioner', 'town_planner', 'field_engineer', 'citizen_helpdesk', 'citizen'] as UserRole[]).map(r => (
-                <button
-                  key={r}
-                  onClick={() => {
-                    setRole(r);
-                    setIsRoleDropdownOpen(false);
-                  }}
-                  className={`w-full px-3 py-2 text-left flex items-start gap-2.5 text-xs transition ${
-                    role === r
-                      ? 'bg-sky-500/10 text-sky-400 border-l-2 border-sky-400'
-                      : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
-                  }`}
-                >
-                  <span className="mt-0.5 p-1 rounded bg-slate-800 border border-slate-700">
-                    {roleLabels[r].icon}
-                  </span>
-                  <div className="flex-1 min-w-0">
-                    <div className="font-semibold text-slate-200 flex items-center justify-between">
-                      <span>{roleLabels[r].title}</span>
-                      <span className="text-[9px] font-mono text-slate-400">{roleLabels[r].badge}</span>
+              {selectableRoles.map(r => {
+                const info = roleLabels[r] || roleLabels.ADMIN_COMMISSIONER;
+                const isSelected = role === r;
+                return (
+                  <button
+                    key={r}
+                    onClick={() => {
+                      setRole(r);
+                      setIsRoleDropdownOpen(false);
+                    }}
+                    className={`w-full px-3 py-2 text-left flex items-start gap-2.5 text-xs transition ${
+                      isSelected
+                        ? 'bg-sky-500/10 text-sky-400 border-l-2 border-sky-400'
+                        : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                    }`}
+                  >
+                    <span className="mt-0.5 p-1 rounded bg-slate-800 border border-slate-700">
+                      {info.icon}
+                    </span>
+                    <div className="flex-1 min-w-0">
+                      <div className="font-semibold text-slate-200 flex items-center justify-between">
+                        <span>{info.title}</span>
+                        <span className="text-[9px] font-mono text-slate-400">{info.badge}</span>
+                      </div>
+                      <div className="text-[11px] text-slate-400 truncate">
+                        {info.desc}
+                      </div>
                     </div>
-                    <div className="text-[11px] text-slate-400 truncate">
-                      {r === 'commissioner' && 'Full analytics, approvals, budgets'}
-                      {r === 'town_planner' && 'Zoning, buffer gaps, spatial policy'}
-                      {r === 'field_engineer' && 'Surveys, dispatch, field verification'}
-                      {r === 'citizen_helpdesk' && 'Inward grievances, triage & SLAs'}
-                      {r === 'citizen' && 'Public transparency & grievance filing'}
-                    </div>
-                  </div>
-                </button>
-              ))}
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>
@@ -340,11 +468,11 @@ export const Header: React.FC = () => {
         {/* Quick Reset Demo Data */}
         <button
           onClick={() => {
-            if (window.confirm("Restore original Seva Innovation Challenge baseline database?")) {
-              resetAllData();
+            if (window.confirm("Restore original Seva Innovation Challenge baseline database in SQLite?")) {
+              resetPilotDemoData();
             }
           }}
-          title="Reset database to demo seed"
+          title="Reset database to demo seed in SQLite"
           className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-400 hover:text-white transition"
         >
           <RotateCcw className="w-3.5 h-3.5 text-slate-400 hover:text-white" />

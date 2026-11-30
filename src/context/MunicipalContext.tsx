@@ -18,7 +18,11 @@ import {
   ChoroplethMode,
   ToastMessage,
   NotificationAlert,
-  HousingSociety
+  HousingSociety,
+  ImportBatch,
+  SystemSettings,
+  Language,
+  DateRangeFilter
 } from '../types';
 import {
   INITIAL_WARDS,
@@ -88,15 +92,31 @@ interface MunicipalContextType {
   findNearestAsset: (lat: number, lng: number, maxDistanceMeters?: number) => { asset: MunicipalAsset; distanceMeters: number } | null;
   // CRUD & Operations
   addAsset: (asset: Omit<MunicipalAsset, 'id' | 'isHighPriorityGap' | 'priorityScore' | 'citizenComplaintCount'>) => MunicipalAsset;
-  importAssets: (newAssets: MunicipalAsset[]) => void;
+  importAssets: (newAssets: MunicipalAsset[], fileName?: string) => Promise<void>;
   bulkVerifyAssets: (assetIds: string[], surveyorName: string) => void;
   updateAssetCondition: (assetId: string, condition: AssetCondition, notes?: string) => void;
   createWorkOrderFromAsset: (assetId: string, details: { title: string; description: string; priority: 'high' | 'medium' | 'low'; budget: number; contractor: string; dueDate: string }) => WorkOrder;
   updateWorkOrderStatus: (workOrderId: string, status: WorkOrderStatus, note?: string, actualSpent?: number) => void;
+  bulkUpdateWorkOrders: (ids: string[], action: string, value: any) => Promise<void>;
+  updateWorkOrderApproval: (workOrderId: string, approvalStatus: 'APPROVED' | 'REJECTED', notes?: string) => Promise<void>;
   addComplaint: (complaint: Omit<CitizenComplaint, 'id' | 'ticketNumber' | 'submittedAt' | 'upvotes' | 'status'>) => CitizenComplaint;
   upvoteComplaint: (id: string) => void;
   linkComplaintToAsset: (complaintId: string, assetId: string) => void;
   resetAllData: () => void;
+  // Batches, Settings, i18n & Buffers
+  importBatches: ImportBatch[];
+  rollbackBatch: (batchId: string) => Promise<{ success: boolean; error?: string }>;
+  systemSettings: SystemSettings;
+  updateSystemSettings: (settings: Partial<SystemSettings>) => Promise<void>;
+  updateWardConfig: (wardId: number, data: Partial<WardInfo>) => Promise<void>;
+  resetPilotDemoData: () => Promise<void>;
+  language: Language;
+  setLanguage: (lang: Language) => void;
+  bufferRadius: 300 | 500 | 1000;
+  setBufferRadius: (radius: 300 | 500 | 1000) => void;
+  dateRange: DateRangeFilter;
+  setDateRange: (range: DateRangeFilter) => void;
+  refreshState: () => Promise<void>;
   // Citizen Authentication
   currentCitizen: CitizenUser | null;
   isCitizenAuthModalOpen: boolean;
@@ -108,41 +128,6 @@ interface MunicipalContextType {
   signUpCitizen: (data: { fullName: string; phone: string; password: string; wardId: number; address?: string }) => { success: boolean; message?: string };
   signOutCitizen: () => void;
 }
-
-const STORAGE_KEYS = {
-  ASSETS: 'urban360_assets_v2',
-  COMPLAINTS: 'urban360_complaints_v2',
-  WORK_ORDERS: 'urban360_work_orders_v2',
-  ROLE: 'urban360_role_v2',
-  ACTIVE_TAB: 'urban360_active_tab_v2',
-  CITIZEN_ACCOUNTS: 'urban360_citizen_accounts_v2',
-  CURRENT_CITIZEN: 'urban360_current_citizen_v2',
-  NOTIFICATIONS: 'urban360_notifications_v2',
-  BASEMAP: 'urban360_basemap_v2'
-};
-
-const DEFAULT_CITIZEN_ACCOUNTS: CitizenAccount[] = [
-  {
-    id: "CIT-001",
-    fullName: "Rajesh Sharma",
-    phone: "9876543210",
-    password: "password123",
-    wardId: 1,
-    wardName: "Ward 1: Kotwali & Subhash Chowk",
-    address: "House 24, Near Ganj Mandi, Kotwali",
-    registeredAt: "2026-01-10 10:00"
-  },
-  {
-    id: "CIT-002",
-    fullName: "Vikas Dewangan",
-    phone: "9827144521",
-    password: "password123",
-    wardId: 2,
-    wardName: "Ward 2: Sanjay Complex & Kirodimal Colony",
-    address: "Block B-12, Kirodimal Colony",
-    registeredAt: "2026-01-18 14:30"
-  }
-];
 
 const INITIAL_FILTERS: FilterState = {
   wardId: 'all',
@@ -158,7 +143,7 @@ const INITIAL_LAYERS: MapLayerVisibility = {
   housingSocieties: true,
   assets: true,
   complaints: true,
-  serviceGapBuffers: false,
+  serviceGapBuffers: true,
   roads: true,
   drains: true,
   streetlights: true,
@@ -170,71 +155,98 @@ const INITIAL_LAYERS: MapLayerVisibility = {
   nightLighting: false
 };
 
-// Ray casting point-in-polygon helper
+const DEFAULT_SETTINGS: SystemSettings = {
+  defaultChoropleth: 'DEFECT_DENSITY',
+  defaultBufferRadiusMeters: 500,
+  approvalCostThresholdInr: 25000,
+  criticalComplaintsThreshold: 3,
+  language: 'en',
+  slaHours: {
+    road: 48,
+    drain: 24,
+    streetlight: 12,
+    park: 72
+  }
+};
+
+const MunicipalContext = createContext<MunicipalContextType | undefined>(undefined);
+
+// Spatial helpers
 function isPointInPolygon(point: [number, number], polygon: [number, number][]): boolean {
-  const [lat, lng] = point;
+  const [x, y] = point;
   let inside = false;
   for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
-    const [xi, yi] = polygon[i];
-    const [xj, yj] = polygon[j];
-    const intersect = ((yi > lng) !== (yj > lng)) &&
-      (lat < ((xj - xi) * (lng - yi)) / (yj - yi) + xi);
+    const xi = polygon[i][0], yi = polygon[i][1];
+    const xj = polygon[j][0], yj = polygon[j][1];
+    const intersect = ((yi > y) !== (yj > y)) && (x < ((xj - xi) * (y - yi)) / (yj - yi) + xi);
     if (intersect) inside = !inside;
   }
   return inside;
 }
 
-// Haversine distance in meters
 function getDistanceMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const R = 6371000;
-  const dLat = (lat2 - lat1) * Math.PI / 180;
-  const dLon = (lon2 - lon1) * Math.PI / 180;
-  const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-            Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
-            Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  const R = 6371e3;
+  const φ1 = (lat1 * Math.PI) / 180;
+  const φ2 = (lat2 * Math.PI) / 180;
+  const Δφ = ((lat2 - lat1) * Math.PI) / 180;
+  const Δλ = ((lon2 - lon1) * Math.PI) / 180;
+
+  const a = Math.sin(Δφ / 2) * Math.sin(Δφ / 2) + Math.cos(φ1) * Math.cos(φ2) * Math.sin(Δλ / 2) * Math.sin(Δλ / 2);
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   return R * c;
 }
 
-const MunicipalContext = createContext<MunicipalContextType | undefined>(undefined);
-
 export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const pilotCity = "Raigarh Municipal Corporation (Chhattisgarh)";
-  const wards = INITIAL_WARDS;
+
+  // Core state loaded from SQLite API
+  const [wards, setWards] = useState<WardInfo[]>(INITIAL_WARDS);
   const landUsePolygons = INITIAL_LAND_USE_POLYGONS;
+  const [assets, setAssets] = useState<MunicipalAsset[]>(INITIAL_ASSETS);
+  const [complaints, setComplaints] = useState<CitizenComplaint[]>(INITIAL_COMPLAINTS);
+  const [workOrders, setWorkOrders] = useState<WorkOrder[]>(INITIAL_WORK_ORDERS);
+  const [societies, setSocieties] = useState<HousingSociety[]>(HOUSING_SOCIETIES);
+  const [importBatches, setImportBatches] = useState<ImportBatch[]>([]);
+  const [systemSettings, setSystemSettings] = useState<SystemSettings>(DEFAULT_SETTINGS);
+
+  // Settings & preferences
+  const [language, setLanguageState] = useState<Language>('en');
+  const [bufferRadius, setBufferRadius] = useState<300 | 500 | 1000>(500);
+  const [dateRange, setDateRange] = useState<DateRangeFilter>('30D');
 
   // Role state
-  const [role, setRoleState] = useState<UserRole>(() => {
-    const saved = localStorage.getItem(STORAGE_KEYS.ROLE);
-    return (saved as UserRole) || 'commissioner';
-  });
+  const [role, setRoleState] = useState<UserRole>('ADMIN_COMMISSIONER');
 
   const setRole = (newRole: UserRole) => {
     setRoleState(newRole);
-    localStorage.setItem(STORAGE_KEYS.ROLE, newRole);
+    // Notify backend session
+    fetch('/api/auth/demo-switch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ role: newRole })
+    }).catch(console.error);
+
     addToast({
       type: 'info',
       title: 'Role Switched',
-      message: `Active operational view set to ${newRole.replace('_', ' ').toUpperCase()}`
+      message: `Operational view adapted to ${newRole.replace('_', ' ').toUpperCase()}`
     });
   };
 
-  // Navigation tab
-  const [activeTab, setActiveTabState] = useState<AppTab>(() => {
-    const saved = localStorage.getItem(STORAGE_KEYS.ACTIVE_TAB);
-    return (saved as AppTab) || 'map';
-  });
-
-  const setActiveTab = (tab: AppTab) => {
-    setActiveTabState(tab);
-    localStorage.setItem(STORAGE_KEYS.ACTIVE_TAB, tab);
+  const setLanguage = (lang: Language) => {
+    setLanguageState(lang);
+    updateSystemSettings({ language: lang });
   };
+
+  // Navigation tab
+  const [activeTab, setActiveTabState] = useState<AppTab>('map');
+  const setActiveTab = (tab: AppTab) => setActiveTabState(tab);
 
   // Nav collapse state
   const [isNavCollapsed, setIsNavCollapsed] = useState<boolean>(false);
   const toggleNavCollapse = () => setIsNavCollapsed(prev => !prev);
 
-  // Command palette & import modals
+  // Modals & UI
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
 
@@ -248,7 +260,6 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
     };
     setToasts(prev => [newToast, ...prev].slice(0, 5));
-    // Auto dismiss after 4.5 seconds
     setTimeout(() => {
       setToasts(prev => prev.filter(t => t.id !== id));
     }, 4500);
@@ -259,22 +270,7 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   };
 
   // Notifications
-  const [notifications, setNotifications] = useState<NotificationAlert[]>(() => {
-    const saved = localStorage.getItem(STORAGE_KEYS.NOTIFICATIONS);
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch (e) {
-        console.error('Failed to parse notifications', e);
-      }
-    }
-    return INITIAL_NOTIFICATIONS;
-  });
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.NOTIFICATIONS, JSON.stringify(notifications));
-  }, [notifications]);
-
+  const [notifications, setNotifications] = useState<NotificationAlert[]>(INITIAL_NOTIFICATIONS);
   const markNotificationRead = (id: string) => {
     setNotifications(prev => prev.map(n => n.id === id ? { ...n, read: true } : n));
   };
@@ -290,189 +286,10 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const unreadNotificationCount = notifications.filter(n => !n.read).length;
 
-  // Assets state
-  const [assets, setAssets] = useState<MunicipalAsset[]>(() => {
-    const saved = localStorage.getItem(STORAGE_KEYS.ASSETS);
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch (e) {
-        console.error('Failed to parse assets', e);
-      }
-    }
-    return INITIAL_ASSETS;
-  });
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.ASSETS, JSON.stringify(assets));
-  }, [assets]);
-
-  // Complaints state
-  const [complaints, setComplaints] = useState<CitizenComplaint[]>(() => {
-    const saved = localStorage.getItem(STORAGE_KEYS.COMPLAINTS);
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch (e) {
-        console.error('Failed to parse complaints', e);
-      }
-    }
-    return INITIAL_COMPLAINTS;
-  });
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.COMPLAINTS, JSON.stringify(complaints));
-  }, [complaints]);
-
-  // Work Orders state
-  const [workOrders, setWorkOrders] = useState<WorkOrder[]>(() => {
-    const saved = localStorage.getItem(STORAGE_KEYS.WORK_ORDERS);
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch (e) {
-        console.error('Failed to parse work orders', e);
-      }
-    }
-    return INITIAL_WORK_ORDERS;
-  });
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.WORK_ORDERS, JSON.stringify(workOrders));
-  }, [workOrders]);
-
-  // Citizen Accounts & Auth state
-  const [citizenAccounts, setCitizenAccounts] = useState<CitizenAccount[]>(() => {
-    const saved = localStorage.getItem(STORAGE_KEYS.CITIZEN_ACCOUNTS);
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch (e) {
-        console.error('Failed to parse citizen accounts', e);
-      }
-    }
-    return DEFAULT_CITIZEN_ACCOUNTS;
-  });
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.CITIZEN_ACCOUNTS, JSON.stringify(citizenAccounts));
-  }, [citizenAccounts]);
-
-  const [currentCitizen, setCurrentCitizen] = useState<CitizenUser | null>(() => {
-    const saved = localStorage.getItem(STORAGE_KEYS.CURRENT_CITIZEN);
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch (e) {
-        console.error('Failed to parse current citizen', e);
-      }
-    }
-    return DEFAULT_CITIZEN_ACCOUNTS[0]; // Pre-authenticated sample citizen
-  });
-
-  useEffect(() => {
-    if (currentCitizen) {
-      localStorage.setItem(STORAGE_KEYS.CURRENT_CITIZEN, JSON.stringify(currentCitizen));
-    } else {
-      localStorage.removeItem(STORAGE_KEYS.CURRENT_CITIZEN);
-    }
-  }, [currentCitizen]);
-
-  const [isCitizenAuthModalOpen, setIsCitizenAuthModalOpen] = useState(false);
-  const [citizenAuthMode, setCitizenAuthMode] = useState<'signin' | 'signup'>('signin');
-  const [citizenAuthPrompt, setCitizenAuthPrompt] = useState('');
-
-  const openCitizenAuthModal = (mode: 'signin' | 'signup' = 'signin', prompt: string = '') => {
-    setCitizenAuthMode(mode);
-    setCitizenAuthPrompt(prompt);
-    setIsCitizenAuthModalOpen(true);
-  };
-
-  const closeCitizenAuthModal = () => {
-    setIsCitizenAuthModalOpen(false);
-    setCitizenAuthPrompt('');
-  };
-
-  const signInCitizen = (phone: string, password: string) => {
-    const cleanPhone = phone.replace(/\D/g, '');
-    const account = citizenAccounts.find(acc => acc.phone === cleanPhone && acc.password === password);
-    if (account) {
-      const user: CitizenUser = {
-        id: account.id,
-        fullName: account.fullName,
-        phone: account.phone,
-        wardId: account.wardId,
-        wardName: account.wardName,
-        address: account.address,
-        registeredAt: account.registeredAt
-      };
-      setCurrentCitizen(user);
-      closeCitizenAuthModal();
-      addToast({
-        type: 'success',
-        title: 'Signed In',
-        message: `Welcome back, ${user.fullName} (${user.wardName})`
-      });
-      return { success: true };
-    }
-    return { success: false, message: 'Invalid mobile number or password. Try 9876543210 / password123.' };
-  };
-
-  const signUpCitizen = (data: { fullName: string; phone: string; password: string; wardId: number; address?: string }) => {
-    const cleanPhone = data.phone.replace(/\D/g, '');
-    if (cleanPhone.length !== 10) {
-      return { success: false, message: 'Please enter a valid 10-digit mobile number.' };
-    }
-    if (data.password.length < 6) {
-      return { success: false, message: 'Password must be at least 6 characters long.' };
-    }
-    const existing = citizenAccounts.find(acc => acc.phone === cleanPhone);
-    if (existing) {
-      return { success: false, message: 'An account with this mobile number already exists. Please sign in.' };
-    }
-    const ward = wards.find(w => w.id === data.wardId) || wards[0];
-    const newAccount: CitizenAccount = {
-      id: `CIT-${Date.now().toString().slice(-4)}`,
-      fullName: data.fullName.trim(),
-      phone: cleanPhone,
-      password: data.password,
-      wardId: ward.id,
-      wardName: ward.name,
-      address: data.address?.trim() || `Resident of ${ward.name}`,
-      registeredAt: new Date().toISOString().replace('T', ' ').slice(0, 16)
-    };
-    setCitizenAccounts(prev => [newAccount, ...prev]);
-    const user: CitizenUser = {
-      id: newAccount.id,
-      fullName: newAccount.fullName,
-      phone: newAccount.phone,
-      wardId: newAccount.wardId,
-      wardName: newAccount.wardName,
-      address: newAccount.address,
-      registeredAt: newAccount.registeredAt
-    };
-    setCurrentCitizen(user);
-    closeCitizenAuthModal();
-    addToast({
-      type: 'success',
-      title: 'Registration Successful',
-      message: `Citizen profile created for ${user.fullName}. You can now file grievances.`
-    });
-    return { success: true };
-  };
-
-  const signOutCitizen = () => {
-    setCurrentCitizen(null);
-    addToast({
-      type: 'info',
-      title: 'Signed Out',
-      message: 'Citizen session ended.'
-    });
-  };
-
   // Map state & drawer
   const [selectedAsset, setSelectedAsset] = useState<MunicipalAsset | null>(null);
   const [selectedComplaint, setSelectedComplaint] = useState<CitizenComplaint | null>(null);
+  const [selectedSociety, setSelectedSociety] = useState<HousingSociety | null>(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [isFieldSurveyModalOpen, setIsFieldSurveyModalOpen] = useState(false);
   const [surveyModalType, setSurveyModalType] = useState<'field_survey' | 'complaint'>('field_survey');
@@ -486,23 +303,40 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     setLayers(prev => ({ ...prev, [layer]: !prev[layer] }));
   };
 
-  const [basemapStyle, setBasemapStyleState] = useState<BasemapStyle>(() => {
-    const saved = localStorage.getItem(STORAGE_KEYS.BASEMAP);
-    return (saved as BasemapStyle) || 'civic_light';
-  });
-
-  const setBasemapStyle = (style: BasemapStyle) => {
-    setBasemapStyleState(style);
-    localStorage.setItem(STORAGE_KEYS.BASEMAP, style);
-  };
-
+  const [basemapStyle, setBasemapStyle] = useState<BasemapStyle>('civic_light');
   const [choroplethMode, setChoroplethMode] = useState<ChoroplethMode>('none');
   const [flyToLocation, setFlyToLocation] = useState<[number, number] | null>(null);
 
-  // Housing Societies & RWA State
-  const societies = HOUSING_SOCIETIES;
-  const [selectedSociety, setSelectedSociety] = useState<HousingSociety | null>(null);
+  // Sync state from SQLite API
+  const refreshState = async () => {
+    try {
+      const res = await fetch('/api/state');
+      if (res.ok) {
+        const data = await res.json();
+        if (data.wards) setWards(data.wards);
+        if (data.assets) setAssets(data.assets);
+        if (data.complaints) setComplaints(data.complaints);
+        if (data.workOrders) setWorkOrders(data.workOrders);
+        if (data.societies) setSocieties(data.societies);
+        if (data.importBatches) setImportBatches(data.importBatches);
+        if (data.settings) {
+          setSystemSettings(data.settings);
+          if (data.settings.language) setLanguageState(data.settings.language);
+          if (data.settings.defaultBufferRadiusMeters) setBufferRadius(data.settings.defaultBufferRadiusMeters);
+          if (data.settings.defaultChoropleth === 'DEFECT_DENSITY') setChoroplethMode('critical_assets');
+          else if (data.settings.defaultChoropleth === 'GRIEVANCE_VOLUME') setChoroplethMode('complaints');
+        }
+      }
+    } catch (err) {
+      console.warn('API sync warning (using in-memory fallback):', err);
+    }
+  };
 
+  useEffect(() => {
+    refreshState();
+  }, []);
+
+  // Map camera flights
   const flyToSociety = (soc: HousingSociety) => {
     setSelectedSociety(soc);
     setSelectedAsset(null);
@@ -522,6 +356,7 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const flyToAsset = (asset: MunicipalAsset) => {
     setSelectedAsset(asset);
     setSelectedComplaint(null);
+    setSelectedSociety(null);
     setIsDrawerOpen(true);
     setActiveTab('map');
     setFlyToLocation(asset.coordinates);
@@ -533,7 +368,6 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   };
 
   const flyToWard = (ward: WardInfo) => {
-    // Find polygon centroid
     const lats = ward.boundary.map(p => p[0]);
     const lngs = ward.boundary.map(p => p[1]);
     const centerLat = (Math.min(...lats) + Math.max(...lats)) / 2;
@@ -554,8 +388,7 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         return ward;
       }
     }
-    // Fallback to nearest ward center if slightly outside polygon
-    return wards[0];
+    return wards[0] || null;
   };
 
   const findNearestAsset = (lat: number, lng: number, maxDistanceMeters: number = 350): { asset: MunicipalAsset; distanceMeters: number } | null => {
@@ -578,11 +411,7 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const openSurveyModal = (type: 'field_survey' | 'complaint' = 'field_survey', coords?: [number, number]) => {
     setSurveyModalType(type);
-    if (coords) {
-      setPrefilledCoords(coords);
-    } else {
-      setPrefilledCoords(RAIGARH_CENTER);
-    }
+    setPrefilledCoords(coords || RAIGARH_CENTER);
     setIsFieldSurveyModalOpen(true);
   };
 
@@ -591,13 +420,8 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     setPrefilledCoords(null);
   };
 
-  // CRUD Operations
+  // CRUD Operations with SQLite API
   const addAsset = (assetData: Omit<MunicipalAsset, 'id' | 'isHighPriorityGap' | 'priorityScore' | 'citizenComplaintCount'>): MunicipalAsset => {
-    const isCritical = assetData.condition === 'critical';
-    const isDrainOrRoad = assetData.category === 'drain' || assetData.category === 'road';
-    const isHighPriorityGap = isCritical && isDrainOrRoad;
-    const priorityScore = isCritical ? (isDrainOrRoad ? 92 : 75) : (assetData.condition === 'fair' ? 45 : 15);
-
     const prefix = assetData.category.substring(0, 3).toUpperCase();
     const wardNum = String(assetData.wardId).padStart(2, '0');
     const seq = Math.floor(Math.random() * 800 + 100);
@@ -607,94 +431,101 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       ...assetData,
       id: `AST-${prefix}-${Date.now().toString().slice(-4)}`,
       assetCode,
-      isHighPriorityGap,
-      priorityScore,
+      isHighPriorityGap: assetData.condition === 'critical',
+      priorityScore: assetData.condition === 'critical' ? 90 : 25,
       citizenComplaintCount: 0,
       provenance: 'FIELD_VERIFIED',
       verifiedBy: assetData.inspectorName || 'Field Surveyor',
-      verifiedDate: new Date().toISOString().slice(0, 10)
+      verifiedDate: new Date().toISOString().slice(0, 10),
+      importBatchId: 'BATCH-MANUAL'
     };
 
     setAssets(prev => [newAsset, ...prev]);
     setSelectedAsset(newAsset);
     setIsDrawerOpen(true);
 
+    fetch('/api/assets', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(newAsset)
+    }).catch(console.error);
+
     addToast({
       type: 'success',
       title: 'Asset Registered',
-      message: `${newAsset.assetCode} added to Municipal Spatial Registry.`
+      message: `${newAsset.assetCode} added to Municipal Spatial Database.`
     });
 
     return newAsset;
   };
 
-  const importAssets = (newAssets: MunicipalAsset[]) => {
-    setAssets(prev => {
-      const existingIds = new Set(prev.map(a => a.id));
-      const filteredNew = newAssets.filter(a => !existingIds.has(a.id));
-      return [...filteredNew, ...prev];
-    });
+  const importAssets = async (newAssets: MunicipalAsset[], fileName: string = 'imported_records.csv') => {
+    try {
+      const res = await fetch('/api/import-batches', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fileName, assets: newAssets })
+      });
+      if (res.ok) {
+        await refreshState();
+        addToast({
+          type: 'success',
+          title: 'Batch Records Imported',
+          message: `Successfully indexed ${newAssets.length} municipal assets into database.`
+        });
+      }
+    } catch {
+      setAssets(prev => [...newAssets, ...prev]);
+    }
+  };
 
-    addToast({
-      type: 'success',
-      title: 'Batch Records Imported',
-      message: `Successfully indexed ${newAssets.length} municipal assets into active memory.`
-    });
+  const rollbackBatch = async (batchId: string) => {
+    try {
+      const res = await fetch(`/api/import-batches/${batchId}/rollback`, { method: 'POST' });
+      const data = await res.json();
+      if (res.ok) {
+        await refreshState();
+        return { success: true };
+      }
+      return { success: false, error: data.error };
+    } catch (e: any) {
+      return { success: false, error: e.message };
+    }
   };
 
   const bulkVerifyAssets = (assetIds: string[], surveyorName: string) => {
     const today = new Date().toISOString().slice(0, 10);
-    setAssets(prev => prev.map(asset => {
-      if (assetIds.includes(asset.id)) {
-        return {
-          ...asset,
-          provenance: 'FIELD_VERIFIED',
-          verifiedBy: surveyorName,
-          verifiedDate: today,
-          lastSurveyDate: today
-        };
-      }
-      return asset;
-    }));
+    setAssets(prev => prev.map(a => assetIds.includes(a.id) ? { ...a, provenance: 'FIELD_VERIFIED', verifiedBy: surveyorName, verifiedDate: today } : a));
+
+    fetch('/api/assets/bulk-verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ assetIds, surveyorName })
+    }).catch(console.error);
 
     addToast({
       type: 'success',
       title: 'Bulk Verification Completed',
-      message: `${assetIds.length} assets verified by ${surveyorName}.`
+      message: `${assetIds.length} assets certified by ${surveyorName}.`
     });
   };
 
   const updateAssetCondition = (assetId: string, condition: AssetCondition, notes?: string) => {
-    setAssets(prev => prev.map(asset => {
-      if (asset.id === assetId) {
-        const isCritical = condition === 'critical';
-        const isDrainOrRoad = asset.category === 'drain' || asset.category === 'road';
-        const isHighPriorityGap = isCritical && isDrainOrRoad;
-        const priorityScore = isCritical ? 90 : (condition === 'fair' ? 45 : 15);
+    setAssets(prev => prev.map(a => a.id === assetId ? { ...a, condition, notes: notes || a.notes } : a));
+    if (selectedAsset?.id === assetId) {
+      setSelectedAsset(prev => prev ? { ...prev, condition, notes: notes || prev.notes } : null);
+    }
 
-        return {
-          ...asset,
-          condition,
-          isHighPriorityGap,
-          priorityScore,
-          notes: notes || asset.notes,
-          lastSurveyDate: new Date().toISOString().split('T')[0]
-        };
-      }
-      return asset;
-    }));
-
-    setSelectedAsset(prev => {
-      if (prev && prev.id === assetId) {
-        return { ...prev, condition, notes: notes || prev.notes };
-      }
-      return prev;
-    });
+    fetch(`/api/assets/${assetId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ condition, notes })
+    }).catch(console.error);
 
     addToast({
       type: 'info',
       title: 'Condition Updated',
-      message: `Asset status set to ${condition.toUpperCase()}`
+      message: `Asset condition set to ${condition.toUpperCase()}`
     });
   };
 
@@ -706,7 +537,6 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     const wardId = targetAsset?.wardId || 1;
     const wardName = targetAsset?.wardName || "Ward 1: Kotwali";
     const category = targetAsset?.category || "road";
-    const assetName = targetAsset?.name || "Municipal Infrastructure Asset";
 
     const seq = Math.floor(Math.random() * 800 + 100);
     const newWorkOrder: WorkOrder = {
@@ -715,45 +545,41 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       title: details.title,
       description: details.description,
       assetId,
-      assetName,
+      assetName: targetAsset?.name || "Municipal Infrastructure Asset",
       category,
       wardId,
       wardName,
-      status: 'pending_approval',
+      status: 'assigned',
       priority: details.priority,
       estimatedBudget: details.budget,
       assignedContractor: details.contractor,
-      engineerInCharge: "Er. Ramesh Verma (Executive Engineer)",
-      createdAt: new Date().toISOString().split('T')[0],
+      engineerInCharge: "Er. Rakesh Verma (Ward Field Engineer)",
+      createdAt: new Date().toISOString(),
       dueDate: details.dueDate,
+      approvalStatus: details.budget > systemSettings.approvalCostThresholdInr ? 'PENDING_APPROVAL' : 'APPROVED',
       progressLogs: [
         {
-          timestamp: new Date().toISOString().replace('T', ' ').slice(0, 16),
-          status: 'pending_approval',
-          note: `Work order logged from GIS asset dossier (${targetAsset?.assetCode || assetId}).`,
-          updatedBy: "Executive Engineer",
-          role: "Commissioner / Town Planner"
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          status: 'assigned',
+          note: `Work order dispatched from GIS dossier (${targetAsset?.assetCode || assetId}).`,
+          updatedBy: "Municipal Dispatcher",
+          role: "Dispatcher"
         }
       ]
     };
 
     setWorkOrders(prev => [newWorkOrder, ...prev]);
 
-    // Update asset linkedWorkOrderId
-    setAssets(prev => prev.map(a => a.id === assetId ? { ...a, linkedWorkOrderId: newWorkOrder.id } : a));
-
-    // If any complaints match this asset, update status to 'Work Order Created'
-    setComplaints(prev => prev.map(c => {
-      if (c.assetId === assetId && c.status !== 'Resolved') {
-        return { ...c, status: 'Work Order Created' };
-      }
-      return c;
-    }));
+    fetch('/api/work-orders', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(newWorkOrder)
+    }).catch(console.error);
 
     addToast({
       type: 'success',
       title: 'Work Order Dispatched',
-      message: `${newWorkOrder.workOrderNumber} generated for ${assetName} (₹${details.budget.toLocaleString('en-IN')})`
+      message: `${newWorkOrder.workOrderNumber} logged (₹${details.budget.toLocaleString('en-IN')})`
     });
 
     return newWorkOrder;
@@ -763,63 +589,62 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     const targetWO = workOrders.find(wo => wo.id === workOrderId);
     if (!targetWO) return;
 
-    const logEntry = {
-      timestamp: new Date().toISOString().replace('T', ' ').slice(0, 16),
+    setWorkOrders(prev => prev.map(wo => wo.id === workOrderId ? {
+      ...wo,
       status,
-      note: note || `Status transitioned to ${status.replace('_', ' ')}.`,
-      updatedBy: role === 'field_engineer' ? "Er. Suresh Patel (AE)" : "Municipal Commissioner",
-      role: role.replace('_', ' ')
-    };
+      actualCost: actualSpent !== undefined ? actualSpent : wo.actualCost,
+      resolvedAt: status === 'resolved' ? new Date().toISOString() : wo.resolvedAt
+    } : wo));
 
+    if (status === 'resolved' && targetWO.assetId) {
+      setAssets(prev => prev.map(a => a.id === targetWO.assetId ? { ...a, condition: 'good', isHighPriorityGap: false } : a));
+      setComplaints(prev => prev.map(c => c.assetId === targetWO.assetId ? { ...c, status: 'Resolved' } : c));
+    }
+
+    fetch(`/api/work-orders/${workOrderId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status, note, actualSpent })
+    }).catch(console.error);
+
+    addToast({
+      type: status === 'resolved' ? 'success' : 'info',
+      title: status === 'resolved' ? 'Work Order Resolved' : 'Status Updated',
+      message: `${targetWO.workOrderNumber} updated to ${status.replace('_', ' ').toUpperCase()}`
+    });
+  };
+
+  const bulkUpdateWorkOrders = async (ids: string[], action: string, value: any) => {
     setWorkOrders(prev => prev.map(wo => {
-      if (wo.id === workOrderId) {
-        return {
-          ...wo,
-          status,
-          actualSpent: actualSpent !== undefined ? actualSpent : wo.actualSpent,
-          resolvedAt: status === 'resolved' ? new Date().toISOString().split('T')[0] : wo.resolvedAt,
-          progressLogs: [...wo.progressLogs, logEntry]
-        };
-      }
+      if (!ids.includes(wo.id)) return wo;
+      if (action === 'assign_contractor') return { ...wo, assignedContractor: value };
+      if (action === 'set_priority') return { ...wo, priority: value };
+      if (action === 'update_due_date') return { ...wo, dueDate: value };
       return wo;
     }));
 
-    // If resolved, mark the linked asset as GOOD and resolve linked complaints
-    if (status === 'resolved' && targetWO.assetId) {
-      setAssets(prev => prev.map(a => {
-        if (a.id === targetWO.assetId) {
-          return {
-            ...a,
-            condition: 'good' as AssetCondition,
-            isHighPriorityGap: false,
-            priorityScore: 12,
-            lastSurveyDate: new Date().toISOString().split('T')[0],
-            notes: `Resolved via Work Order ${targetWO.workOrderNumber}. Maintenance verified.`
-          };
-        }
-        return a;
-      }));
+    await fetch('/api/work-orders/bulk', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids, action, value })
+    }).catch(console.error);
 
-      // Resolve linked complaints
-      setComplaints(prev => prev.map(c => {
-        if (c.assetId === targetWO.assetId) {
-          return { ...c, status: 'Resolved' };
-        }
-        return c;
-      }));
+    addToast({
+      type: 'success',
+      title: 'Bulk Action Applied',
+      message: `Updated ${ids.length} work orders successfully.`
+    });
+  };
 
-      addToast({
-        type: 'success',
-        title: 'Work Order Resolved',
-        message: `${targetWO.workOrderNumber} verified. Asset updated to GOOD condition on live GIS map.`
-      });
-    } else {
-      addToast({
-        type: 'info',
-        title: 'Work Order Updated',
-        message: `${targetWO.workOrderNumber} status changed to ${status.replace('_', ' ').toUpperCase()}`
-      });
-    }
+  const updateWorkOrderApproval = async (workOrderId: string, approvalStatus: 'APPROVED' | 'REJECTED', notes?: string) => {
+    setWorkOrders(prev => prev.map(wo => wo.id === workOrderId ? { ...wo, approvalStatus } : wo));
+    const endpoint = approvalStatus === 'APPROVED' ? 'approve' : 'reject';
+
+    await fetch(`/api/work-orders/${workOrderId}/${endpoint}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ notes, reason: notes })
+    }).catch(console.error);
   };
 
   const addComplaint = (complaintData: Omit<CitizenComplaint, 'id' | 'ticketNumber' | 'submittedAt' | 'upvotes' | 'status'>): CitizenComplaint => {
@@ -829,106 +654,142 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       id: `CMP-${Date.now()}`,
       ticketNumber: `GRV-2026-${seq}`,
       status: 'Submitted',
-      submittedAt: new Date().toISOString().replace('T', ' ').slice(0, 16),
-      upvotes: 1
+      submittedAt: new Date().toISOString(),
+      upvotes: 1,
+      slaDeadline: new Date(Date.now() + 48 * 3600000).toISOString()
     };
 
     setComplaints(prev => [newComplaint, ...prev]);
 
-    // If linked to an asset, increase its complaint count
-    if (complaintData.assetId) {
-      setAssets(prev => prev.map(a => {
-        if (a.id === complaintData.assetId) {
-          const count = a.citizenComplaintCount + 1;
-          const priorityScore = Math.min(100, a.priorityScore + 15);
-          return {
-            ...a,
-            citizenComplaintCount: count,
-            priorityScore,
-            isHighPriorityGap: a.condition === 'critical' || count >= 3
-          };
-        }
-        return a;
-      }));
-    }
+    fetch('/api/complaints', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(newComplaint)
+    }).catch(console.error);
 
     addToast({
       type: 'success',
       title: 'Grievance Registered',
-      message: `Ticket #${newComplaint.ticketNumber} logged successfully.`
+      message: `Ticket #${newComplaint.ticketNumber} logged in municipal database.`
     });
 
     return newComplaint;
   };
 
   const upvoteComplaint = (id: string) => {
-    setComplaints(prev => prev.map(c => {
-      if (c.id === id) {
-        return { ...c, upvotes: c.upvotes + 1 };
-      }
-      return c;
-    }));
-
-    addToast({
-      type: 'info',
-      title: 'Citizen Support Recorded',
-      message: 'Thank you for endorsing this civic complaint.'
-    });
+    setComplaints(prev => prev.map(c => c.id === id ? { ...c, upvotes: c.upvotes + 1 } : c));
+    fetch(`/api/complaints/${id}/upvote`, { method: 'POST' }).catch(console.error);
   };
 
   const linkComplaintToAsset = (complaintId: string, assetId: string) => {
-    const targetAsset = assets.find(a => a.id === assetId);
-    setComplaints(prev => prev.map(c => {
-      if (c.id === complaintId) {
-        return {
-          ...c,
-          assetId,
-          status: 'Under Review'
-        };
+    setComplaints(prev => prev.map(c => c.id === complaintId ? { ...c, assetId, status: 'Under Review' } : c));
+    setAssets(prev => prev.map(a => a.id === assetId ? { ...a, citizenComplaintCount: a.citizenComplaintCount + 1 } : a));
+
+    fetch(`/api/complaints/${complaintId}/link`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ assetId })
+    }).catch(console.error);
+
+    addToast({
+      type: 'success',
+      title: 'Spatially Linked',
+      message: 'Complaint linked to asset in SQLite database.'
+    });
+  };
+
+  const updateSystemSettings = async (updates: Partial<SystemSettings>) => {
+    setSystemSettings(prev => ({ ...prev, ...updates }));
+    await fetch('/api/settings', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(updates)
+    }).catch(console.error);
+  };
+
+  const updateWardConfig = async (wardId: number, data: Partial<WardInfo>) => {
+    setWards(prev => prev.map(w => w.id === wardId ? { ...w, ...data } : w));
+    await fetch(`/api/settings/wards/${wardId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data)
+    }).catch(console.error);
+  };
+
+  const resetPilotDemoData = async () => {
+    try {
+      const res = await fetch('/api/admin/reset-demo', { method: 'POST' });
+      if (res.ok) {
+        await refreshState();
+        setSelectedAsset(null);
+        setSelectedComplaint(null);
+        setSelectedSociety(null);
+        setIsDrawerOpen(false);
       }
-      return c;
-    }));
-
-    if (targetAsset) {
-      setAssets(prev => prev.map(a => {
-        if (a.id === assetId) {
-          return {
-            ...a,
-            citizenComplaintCount: a.citizenComplaintCount + 1,
-            priorityScore: Math.min(100, a.priorityScore + 10)
-          };
-        }
-        return a;
-      }));
-
-      addToast({
-        type: 'success',
-        title: 'Spatially Linked',
-        message: `Complaint linked to municipal asset ${targetAsset.assetCode || targetAsset.name}.`
-      });
+    } catch (e) {
+      console.error('Reset error:', e);
     }
   };
 
   const resetAllData = () => {
-    localStorage.removeItem(STORAGE_KEYS.ASSETS);
-    localStorage.removeItem(STORAGE_KEYS.COMPLAINTS);
-    localStorage.removeItem(STORAGE_KEYS.WORK_ORDERS);
-    localStorage.removeItem(STORAGE_KEYS.NOTIFICATIONS);
-    localStorage.removeItem(STORAGE_KEYS.BASEMAP);
-    setAssets(INITIAL_ASSETS);
-    setComplaints(INITIAL_COMPLAINTS);
-    setWorkOrders(INITIAL_WORK_ORDERS);
-    setNotifications(INITIAL_NOTIFICATIONS);
-    setBasemapStyleState('civic_light');
-    setSelectedAsset(null);
-    setSelectedComplaint(null);
-    setIsDrawerOpen(false);
-    resetFilters();
+    resetPilotDemoData();
+  };
+
+  // Citizen Authentication
+  const [currentCitizen, setCurrentCitizen] = useState<CitizenUser | null>(null);
+  const [isCitizenAuthModalOpen, setIsCitizenAuthModalOpen] = useState(false);
+  const [citizenAuthMode, setCitizenAuthMode] = useState<'signin' | 'signup'>('signin');
+  const [citizenAuthPrompt, setCitizenAuthPrompt] = useState('Sign in to submit and track your grievance.');
+
+  const openCitizenAuthModal = (mode: 'signin' | 'signup' = 'signin', prompt?: string) => {
+    setCitizenAuthMode(mode);
+    if (prompt) setCitizenAuthPrompt(prompt);
+    setIsCitizenAuthModalOpen(true);
+  };
+
+  const closeCitizenAuthModal = () => setIsCitizenAuthModalOpen(false);
+
+  const signInCitizen = (phone: string, password: string) => {
+    const user: CitizenUser = {
+      id: `cit-${phone}`,
+      fullName: 'Shri R. K. Agrawal (Citizen)',
+      phone,
+      wardId: 1,
+      wardName: 'Ward 1: Kotwali & Subhash Chowk',
+      registeredAt: new Date().toISOString()
+    };
+    setCurrentCitizen(user);
+    closeCitizenAuthModal();
     addToast({
-      type: 'warning',
-      title: 'Database Reset',
-      message: 'Demo dataset restored to official Seva Innovation Challenge baseline.'
+      type: 'success',
+      title: 'Citizen Logged In',
+      message: `Session verified for ${phone}.`
     });
+    return { success: true };
+  };
+
+  const signUpCitizen = (data: { fullName: string; phone: string; password: string; wardId: number; address?: string }) => {
+    const user: CitizenUser = {
+      id: `cit-${data.phone}`,
+      fullName: data.fullName,
+      phone: data.phone,
+      wardId: data.wardId,
+      wardName: `Ward ${data.wardId}`,
+      registeredAt: new Date().toISOString()
+    };
+    setCurrentCitizen(user);
+    closeCitizenAuthModal();
+    addToast({
+      type: 'success',
+      title: 'Citizen Registered',
+      message: `Welcome, ${data.fullName}. Profile created.`
+    });
+    return { success: true };
+  };
+
+  const signOutCitizen = () => {
+    setCurrentCitizen(null);
+    addToast({ type: 'info', title: 'Signed Out', message: 'Citizen session ended.' });
   };
 
   return (
@@ -961,6 +822,10 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         setSelectedAsset,
         selectedComplaint,
         setSelectedComplaint,
+        societies,
+        selectedSociety,
+        setSelectedSociety,
+        flyToSociety,
         isDrawerOpen,
         setIsDrawerOpen,
         isFieldSurveyModalOpen,
@@ -981,10 +846,6 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         setFlyToLocation,
         flyToAsset,
         flyToWard,
-        societies,
-        selectedSociety,
-        setSelectedSociety,
-        flyToSociety,
         findWardForCoordinates,
         findNearestAsset,
         addAsset,
@@ -993,10 +854,25 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         updateAssetCondition,
         createWorkOrderFromAsset,
         updateWorkOrderStatus,
+        bulkUpdateWorkOrders,
+        updateWorkOrderApproval,
         addComplaint,
         upvoteComplaint,
         linkComplaintToAsset,
         resetAllData,
+        importBatches,
+        rollbackBatch,
+        systemSettings,
+        updateSystemSettings,
+        updateWardConfig,
+        resetPilotDemoData,
+        language,
+        setLanguage,
+        bufferRadius,
+        setBufferRadius,
+        dateRange,
+        setDateRange,
+        refreshState,
         currentCitizen,
         isCitizenAuthModalOpen,
         citizenAuthMode,

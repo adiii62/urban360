@@ -1,6 +1,28 @@
-export type UserRole = 'commissioner' | 'town_planner' | 'field_engineer' | 'citizen_helpdesk' | 'citizen';
+export type UserRole =
+  | 'ADMIN_COMMISSIONER'
+  | 'TOWN_PLANNER'
+  | 'FIELD_ENGINEER'
+  | 'CITIZEN_DESK'
+  | 'citizen'
+  | 'commissioner'
+  | 'town_planner'
+  | 'field_engineer'
+  | 'citizen_helpdesk';
 
-export type AppTab = 'map' | 'registry' | 'work_orders' | 'complaints' | 'field_survey' | 'analytics';
+export type AppTab =
+  | 'map'
+  | 'registry'
+  | 'work_orders'
+  | 'complaints'
+  | 'field_survey'
+  | 'analytics'
+  | 'approvals'
+  | 'settings'
+  | 'import_history';
+
+export type DateRangeFilter = '7D' | '30D' | 'QUARTER';
+
+export type Language = 'en' | 'hi';
 
 export type AssetCategory = 'road' | 'drain' | 'streetlight' | 'park';
 
@@ -57,6 +79,8 @@ export interface WardInfo {
   healthScore: number; // 0 - 100%
   color: string;
   boundary: [number, number][]; // GeoJSON-like LatLng polygon coordinates
+  baselineAvgResolutionDays: number; // e.g. 14.5 days pre-pilot baseline
+  monthlyBudgetInr: number; // e.g. 3500000 ₹
 }
 
 export interface LandUsePolygon {
@@ -93,6 +117,7 @@ export interface MunicipalAsset {
   provenance?: 'FIELD_VERIFIED' | 'LEGACY_CSV';
   verifiedBy?: string;
   verifiedDate?: string;
+  importBatchId?: string;
 }
 
 export interface CitizenComplaint {
@@ -113,6 +138,8 @@ export interface CitizenComplaint {
   upvotes: number;
   photoUrl?: string;
   citizenId?: string;
+  slaDeadline?: string;
+  resolvedAt?: string;
 }
 
 export interface CitizenUser {
@@ -148,15 +175,51 @@ export interface WorkOrder {
   wardId: number;
   wardName: string;
   status: WorkOrderStatus;
-  priority: 'high' | 'medium' | 'low';
+  priority: 'critical' | 'high' | 'medium' | 'low';
   estimatedBudget: number; // in INR
+  estimatedCost?: number;
+  budget?: number;
   actualSpent?: number;
+  actualCost?: number;
   assignedContractor: string;
   engineerInCharge: string;
   createdAt: string;
   dueDate: string;
   resolvedAt?: string;
+  approvalStatus?: 'PENDING_APPROVAL' | 'APPROVED' | 'REJECTED';
   progressLogs: ProgressLog[];
+}
+
+export interface ImportBatch {
+  id: string;
+  fileName: string;
+  uploadedBy: string;
+  timestamp: string;
+  recordCount: number;
+  status: 'ACTIVE' | 'ROLLED_BACK';
+  notes?: string;
+}
+
+export interface AssetCategoryInfo {
+  id: AssetCategory;
+  name: string;
+  defaultSlaHours: number;
+  approvalCostThreshold: number;
+  icon: string;
+}
+
+export interface SystemSettings {
+  defaultChoropleth: 'DEFECT_DENSITY' | 'GRIEVANCE_VOLUME' | 'critical_assets' | 'complaints' | 'none';
+  defaultBufferRadiusMeters: 300 | 500 | 1000;
+  approvalCostThresholdInr: number;
+  criticalComplaintsThreshold: number;
+  language: Language;
+  slaHours?: {
+    road: number;
+    drain: number;
+    streetlight: number;
+    park: number;
+  };
 }
 
 export interface FilterState {
