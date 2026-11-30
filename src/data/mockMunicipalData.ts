@@ -84,6 +84,26 @@ export const INITIAL_WARDS: WardInfo[] = [
       [21.8795, 83.3920],
       [21.8860, 83.3870]
     ]
+  },
+  {
+    id: 5,
+    name: "Ward 5: Ganj Mandi & Railway Station Colony",
+    code: "RMC-W05",
+    councillor: "Shri Santosh Dewangan (Ward Representative)",
+    population: 19450,
+    areaSqKm: 1.65,
+    populationDensity: 11780,
+    healthScore: 72,
+    baselineAvgResolutionDays: 13.0,
+    monthlyBudgetInr: 2400000,
+    color: "#8B5CF6", // Purple
+    boundary: [
+      [21.8980, 83.4020],
+      [21.9050, 83.4050],
+      [21.9030, 83.4150],
+      [21.8940, 83.4120],
+      [21.8980, 83.4020]
+    ]
   }
 ];
 

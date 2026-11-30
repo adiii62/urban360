@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { useMunicipal } from '../context/MunicipalContext';
+import { CitizenLogin } from './CitizenLogin';
+import { ComplaintForm, ComplaintFormData } from './ComplaintForm';
 import {
   ThumbsUp,
   PlusCircle,
@@ -26,30 +28,38 @@ export const CitizenPortalView: React.FC = () => {
     currentCitizen,
     openCitizenAuthModal,
     signOutCitizen,
-    signInCitizen
+    signInCitizen,
+    language
   } = useMunicipal();
 
   const [search, setSearch] = useState('');
   const [filterCategory, setFilterCategory] = useState<string>('all');
   const [filterStatus, setFilterStatus] = useState<string>('all');
   const [filterScope, setFilterScope] = useState<'all' | 'my_grievances'>('all');
+  
+  // Citizen OTP Auth & Complaint Form Modal Flow
+  const [isFilingModalOpen, setIsFilingModalOpen] = useState(false);
+  const [verifiedPhone, setVerifiedPhone] = useState<string | null>(null);
 
   // Count my grievances
   const myComplaints = complaints.filter(c => {
-    if (!currentCitizen) return false;
+    if (!currentCitizen && !verifiedPhone) return false;
+    const phoneToMatch = currentCitizen?.phone || verifiedPhone || '';
     return (
-      c.citizenId === currentCitizen.id ||
-      c.phone.replace(/\D/g, '').includes(currentCitizen.phone) ||
-      c.citizenName.toLowerCase() === currentCitizen.fullName.toLowerCase()
+      (currentCitizen && c.citizenId === currentCitizen.id) ||
+      (phoneToMatch && c.phone.replace(/\D/g, '').includes(phoneToMatch)) ||
+      (currentCitizen && c.citizenName.toLowerCase() === currentCitizen.fullName.toLowerCase())
     );
   });
 
   const filtered = complaints.filter(c => {
-    if (filterScope === 'my_grievances' && currentCitizen) {
+    if (filterScope === 'my_grievances') {
+      const phoneToMatch = currentCitizen?.phone || verifiedPhone || '';
+      if (!phoneToMatch && !currentCitizen) return false;
       const isMine =
-        c.citizenId === currentCitizen.id ||
-        c.phone.replace(/\D/g, '').includes(currentCitizen.phone) ||
-        c.citizenName.toLowerCase() === currentCitizen.fullName.toLowerCase();
+        (currentCitizen && c.citizenId === currentCitizen.id) ||
+        (phoneToMatch && c.phone.replace(/\D/g, '').includes(phoneToMatch)) ||
+        (currentCitizen && c.citizenName.toLowerCase() === currentCitizen.fullName.toLowerCase());
       if (!isMine) return false;
     }
 
@@ -68,14 +78,7 @@ export const CitizenPortalView: React.FC = () => {
   });
 
   const handleReportGrievanceClick = () => {
-    if (!currentCitizen) {
-      openCitizenAuthModal(
-        'signin',
-        'Citizen Authentication Required: Please sign in or register with your mobile phone number and password to file an official municipal grievance.'
-      );
-    } else {
-      openSurveyModal('complaint');
-    }
+    setIsFilingModalOpen(true);
   };
 
   return (
@@ -258,11 +261,11 @@ export const CitizenPortalView: React.FC = () => {
 
           <div className="flex items-center gap-2.5">
             <button
-              onClick={() => openCitizenAuthModal('signin')}
+              onClick={() => setIsFilingModalOpen(true)}
               className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white font-bold text-xs shadow-md shadow-blue-700/20 transition active:scale-95"
             >
-              <Lock className="w-3.5 h-3.5 text-blue-200" />
-              <span>Sign In with Phone No.</span>
+              <Smartphone className="w-3.5 h-3.5 text-blue-200" />
+              <span>Sign In with Phone &amp; OTP</span>
             </button>
 
             <button
@@ -405,6 +408,33 @@ export const CitizenPortalView: React.FC = () => {
           );
         })}
       </div>
+
+      {/* Citizen Mobile OTP Login & Complaint Form Modal Flow */}
+      {isFilingModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fadeIn">
+          <div className="relative w-full max-w-xl max-h-[92vh] overflow-y-auto">
+            {!verifiedPhone && !currentCitizen ? (
+              <CitizenLogin
+                lang={language}
+                onLogin={phone => setVerifiedPhone(phone)}
+                onCancel={() => setIsFilingModalOpen(false)}
+              />
+            ) : (
+              <ComplaintForm
+                phone={verifiedPhone || currentCitizen?.phone || '9876543210'}
+                lang={language}
+                onCancel={() => {
+                  setIsFilingModalOpen(false);
+                  if (!currentCitizen) setVerifiedPhone(null);
+                }}
+                onSubmit={() => {
+                  // Handled with confirmation screen inside ComplaintForm
+                }}
+              />
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 };
