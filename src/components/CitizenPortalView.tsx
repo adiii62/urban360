@@ -12,7 +12,9 @@ import {
   Sparkles,
   ArrowRight,
   User,
-  CheckCircle2
+  CheckCircle2,
+  Building2,
+  Smartphone
 } from 'lucide-react';
 
 export const CitizenPortalView: React.FC = () => {
@@ -77,40 +79,59 @@ export const CitizenPortalView: React.FC = () => {
   };
 
   return (
-    <div className="flex-1 flex flex-col h-full bg-white overflow-y-auto p-4 sm:p-6 space-y-5 bg-map-pattern">
-      {/* Top Banner / Citizen Ward Health Scorecard with Blueprint Topo Pattern */}
-      <div className="bg-gradient-to-r from-blue-900 via-blue-800 to-sky-700 rounded-2xl p-5 shadow-md text-white bg-topo-pattern">
-        <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="bg-white/20 text-white text-[10px] font-black px-2 py-0.5 rounded-full border border-white/30 uppercase">
+    <div className="flex-1 h-full bg-white overflow-y-auto p-4 sm:p-6 space-y-5 bg-map-pattern">
+      {/* Top Banner / Citizen Ward Health Scorecard with Vivid Royal Civic Blue Styling */}
+      <div className="bg-gradient-to-r from-blue-700 via-blue-600 to-indigo-700 rounded-2xl p-6 shadow-xl border-2 border-blue-400/50 text-white relative overflow-hidden shrink-0">
+        {/* Luminous Glow Accent Background */}
+        <div className="absolute -right-16 -top-16 w-64 h-64 bg-sky-400/20 rounded-full blur-3xl pointer-events-none" />
+        <div className="absolute left-1/3 -bottom-12 w-48 h-48 bg-blue-400/15 rounded-full blur-2xl pointer-events-none" />
+
+        <div className="relative z-10 flex flex-wrap items-center justify-between gap-5 mb-5">
+          <div className="max-w-3xl">
+            {/* Top pill badges */}
+            <div className="flex flex-wrap items-center gap-2.5 mb-2">
+              <span className="bg-blue-900/70 text-sky-200 text-xs font-black px-3 py-1 rounded-full border border-sky-300/60 uppercase tracking-wider shadow-inner flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse shadow-xs shadow-cyan-300" />
                 Public Transparency Portal
               </span>
-              <span className="text-blue-100 text-xs font-semibold">Raigarh Municipal Corporation</span>
+              <span className="text-sky-100 text-xs font-bold tracking-wide flex items-center gap-1.5 bg-blue-800/50 px-2.5 py-1 rounded-full border border-blue-400/30">
+                <Building2 className="w-3.5 h-3.5 text-sky-300" />
+                Raigarh Municipal Corporation
+              </span>
             </div>
-            <h2 className="text-xl font-bold text-white mt-1">
-              <span>Ward Infrastructure Health Scorecards & Citizen Grievances</span>
-            </h2>
-            <p className="text-xs text-blue-100 mt-0.5 max-w-2xl leading-relaxed font-medium">
-              Every logged grievance is authenticated via citizen mobile phone number and fed directly into Urban360's automated gap analysis engine.
-            </p>
+
+            {/* Primary Headline */}
+            <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight drop-shadow-sm mt-1 leading-snug">
+              Ward Infrastructure Health Scorecards &amp; Citizen Grievances
+            </h1>
+
+            {/* Highlighted Explanatory Ribbon */}
+            <div className="mt-3 bg-blue-950/60 backdrop-blur-md rounded-xl p-3 border border-sky-400/40 text-xs sm:text-sm text-sky-100 leading-relaxed font-semibold flex items-center gap-2.5 shadow-inner">
+              <div className="p-1.5 rounded-lg bg-sky-500/20 border border-sky-400/40 text-sky-300 shrink-0">
+                <Smartphone className="w-4 h-4" />
+              </div>
+              <span>
+                Every logged grievance is authenticated via citizen mobile phone number and fed directly into Urban360's automated gap analysis engine.
+              </span>
+            </div>
           </div>
 
+          {/* Call to action button */}
           <button
             onClick={handleReportGrievanceClick}
-            className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-slate-50 text-blue-900 font-black text-xs shadow-md transition active:scale-95 border border-white/60"
+            className="flex items-center gap-2.5 px-5 py-3 rounded-xl bg-white hover:bg-sky-50 text-blue-900 font-black text-xs sm:text-sm shadow-xl shadow-blue-950/20 transition active:scale-95 border-2 border-white shrink-0 group"
           >
-            <PlusCircle className="w-4 h-4 text-blue-700" />
+            <PlusCircle className="w-4 h-4 text-blue-600 group-hover:scale-110 transition" />
             <span>{currentCitizen ? '+ File Official Grievance' : '+ Sign In to File Grievance'}</span>
           </button>
         </div>
 
         {/* 4 Ward Scorecard Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="relative z-10 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {wards.map(ward => (
             <div
               key={ward.id}
-              className="bg-white/95 rounded-xl p-3 space-y-2 text-slate-800 shadow-sm border border-white/40"
+              className="bg-white/95 hover:bg-white rounded-xl p-3.5 space-y-2 text-slate-800 shadow-md border-2 border-blue-200/80 hover:border-blue-400 transition"
             >
               <div className="flex items-center justify-between text-xs">
                 <span className="font-bold text-slate-900 truncate max-w-[140px]">
@@ -128,7 +149,7 @@ export const CitizenPortalView: React.FC = () => {
               </div>
 
               {/* Progress bar */}
-              <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden">
+              <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
                 <div
                   className={`h-full rounded-full ${
                     ward.healthScore >= 75 ? 'bg-emerald-500' : ward.healthScore >= 60 ? 'bg-amber-500' : 'bg-red-500'
@@ -137,9 +158,9 @@ export const CitizenPortalView: React.FC = () => {
                 />
               </div>
 
-              <div className="flex items-center justify-between text-[10px] text-slate-500 font-medium">
+              <div className="flex items-center justify-between text-[10px] text-slate-600 font-semibold">
                 <span>Pop: {ward.population.toLocaleString('en-IN')}</span>
-                <span>{ward.populationDensity.toLocaleString('en-IN')}/km²</span>
+                <span className="font-mono text-blue-700">{ward.populationDensity.toLocaleString('en-IN')}/km²</span>
               </div>
             </div>
           ))}
