@@ -13,7 +13,6 @@ import { CommissionerApprovalQueue } from './components/CommissionerApprovalQueu
 import { ImportHistoryView } from './components/ImportHistoryView';
 import { AdminSettingsView } from './components/AdminSettingsView';
 import { FieldSurveyModal } from './components/FieldSurveyModal';
-import { CitizenAuthModal } from './components/CitizenAuthModal';
 import { CommandPalette } from './components/CommandPalette';
 import { ImportRecordsModal } from './components/ImportRecordsModal';
 import { ToastContainer } from './components/ToastContainer';
@@ -67,7 +66,6 @@ const MainLayout: React.FC = () => {
       <CommandPalette />
       <ImportRecordsModal />
       <FieldSurveyModal />
-      <CitizenAuthModal />
       <ToastContainer />
     </div>
   );

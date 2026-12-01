@@ -2,13 +2,11 @@ import React, { useState } from 'react';
 import { useMunicipal } from '../context/MunicipalContext';
 import { AssetCategory, AssetCondition, LandUseZone, MunicipalAsset } from '../types';
 import {
-  Camera,
   MapPin,
   Navigation,
   CheckCircle2,
   AlertTriangle,
   HardHat,
-  UploadCloud,
   FileCheck,
   ShieldCheck,
   ArrowRight,

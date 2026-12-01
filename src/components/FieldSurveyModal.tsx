@@ -8,12 +8,8 @@ import {
   CheckCircle2,
   HardHat,
   Users,
-  Camera,
   Navigation,
-  FileCheck,
-  Lock,
-  ShieldCheck,
-  Sparkles
+  FileCheck
 } from 'lucide-react';
 
 export const FieldSurveyModal: React.FC = () => {
@@ -26,10 +22,7 @@ export const FieldSurveyModal: React.FC = () => {
     addComplaint,
     role,
     wards,
-    setActiveTab,
-    currentCitizen,
-    openCitizenAuthModal,
-    signInCitizen
+    setActiveTab
   } = useMunicipal();
 
   const [formType, setFormType] = useState<'field_survey' | 'complaint'>(surveyModalType);
@@ -42,23 +35,15 @@ export const FieldSurveyModal: React.FC = () => {
   const [lng, setLng] = useState<string>('83.3950');
   const [zone, setZone] = useState<LandUseZone>('Commercial');
   const [estCost, setEstCost] = useState<number>(120000);
-  const [citizenName, setCitizenName] = useState('Anil Agrawal');
-  const [phone, setPhone] = useState('+91 98271 23456');
+  const [citizenName, setCitizenName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [formError, setFormError] = useState('');
   const [urgency, setUrgency] = useState<'high' | 'medium' | 'low'>('high');
   const [isGettingGps, setIsGettingGps] = useState(false);
-  const [photoPreview, setPhotoPreview] = useState<string | null>(null);
 
   useEffect(() => {
     setFormType(surveyModalType);
   }, [surveyModalType]);
-
-  useEffect(() => {
-    if (currentCitizen) {
-      setCitizenName(currentCitizen.fullName);
-      setPhone(`+91 ${currentCitizen.phone}`);
-      setWardId(currentCitizen.wardId);
-    }
-  }, [currentCitizen]);
 
   useEffect(() => {
     if (prefilledCoords) {
@@ -92,21 +77,20 @@ export const FieldSurveyModal: React.FC = () => {
     }
   };
 
-  const handleSimulatePhoto = () => {
-    const samplePhotos = [
-      "https://images.unsplash.com/photo-1544620347-c4fd4a3d5957?auto=format&fit=crop&w=600&q=80",
-      "https://images.unsplash.com/photo-1515162816999-a0c47dc192f7?auto=format&fit=crop&w=600&q=80",
-      "https://images.unsplash.com/photo-1541888946425-d0fbb18615f3?auto=format&fit=crop&w=600&q=80"
-    ];
-    setPhotoPreview(samplePhotos[Math.floor(Math.random() * samplePhotos.length)]);
-  };
-
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError('');
 
-    if (formType === 'complaint' && !currentCitizen) {
-      openCitizenAuthModal('signin', 'Citizen Authentication Required: Please sign in or register with your mobile phone number and password to file an official grievance.');
-      return;
+    if (formType === 'complaint') {
+      if (!citizenName.trim()) {
+        setFormError('Please enter your full name.');
+        return;
+      }
+      const cleanedPhone = phone.replace(/\D/g, '');
+      if (!/^[6-9]\d{9}$/.test(cleanedPhone)) {
+        setFormError('Please enter a valid 10-digit Indian mobile number (starting with 6–9).');
+        return;
+      }
     }
 
     const latitude = parseFloat(lat);
@@ -131,22 +115,21 @@ export const FieldSurveyModal: React.FC = () => {
           "Logged Via": "Urban360 Mobile Field Audit Engine",
           "Verification Timestamp": new Date().toLocaleString('en-IN')
         },
-        notes: description,
-        photoUrl: photoPreview || undefined
+        notes: description
       });
       setActiveTab('map');
     } else {
+      const cleanedPhone = phone.replace(/\D/g, '');
       addComplaint({
         title: assetNameOrTitle || `Citizen Service Grievance (${category.toUpperCase()})`,
         description,
         category,
         wardId,
         wardName,
-        citizenName,
-        phone,
+        citizenName: citizenName.trim(),
+        phone: `+91 ${cleanedPhone}`,
         coordinates: [latitude, longitude],
-        urgency,
-        photoUrl: photoPreview || undefined
+        urgency
       });
       setActiveTab('complaints');
     }
@@ -352,83 +335,57 @@ export const FieldSurveyModal: React.FC = () => {
               </div>
             </div>
           ) : (
-            /* Citizen Grievance Identity & Urgency Gate */
-            !currentCitizen ? (
-              <div className="bg-amber-50/90 border border-amber-300 rounded-xl p-4 text-center space-y-2.5">
-                <div className="w-9 h-9 rounded-full bg-amber-100 border border-amber-300 text-amber-800 flex items-center justify-center mx-auto">
-                  <Lock className="w-4 h-4 text-amber-700" />
+            /* Citizen Contact & Urgency Fields (No login required) */
+            <div className="space-y-3">
+              {formError && (
+                <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs font-semibold">
+                  {formError}
+                </div>
+              )}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[11px] font-bold text-slate-700 block mb-1">
+                    Full Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g., Anil Agrawal"
+                    value={citizenName}
+                    onChange={e => setCitizenName(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-xs text-slate-900 focus:border-blue-500 focus:bg-white"
+                  />
                 </div>
                 <div>
-                  <h4 className="text-xs font-bold text-amber-950">Citizen Authentication Required</h4>
-                  <p className="text-[11px] text-amber-800 mt-0.5 max-w-sm mx-auto">
-                    Only logged-in citizens can file grievances to ensure municipal accountability and SMS tracking under the Seva Innovation Challenge 2026.
-                  </p>
-                </div>
-                <div className="flex items-center justify-center gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => openCitizenAuthModal('signin', 'Please sign in with your mobile phone number and password to file this grievance.')}
-                    className="px-3 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-bold text-xs shadow-xs"
-                  >
-                    Sign In with Phone No.
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => signInCitizen('9876543210', 'password123')}
-                    className="px-3 py-1.5 rounded-lg bg-white border border-amber-300 hover:bg-amber-100 text-amber-900 font-bold text-xs"
-                  >
-                    1-Click Demo Login
-                  </button>
+                  <label className="text-[11px] font-bold text-slate-700 block mb-1">
+                    Mobile Number (10 digits) *
+                  </label>
+                  <input
+                    type="tel"
+                    required
+                    maxLength={10}
+                    placeholder="e.g., 9876543210"
+                    value={phone}
+                    onChange={e => setPhone(e.target.value.replace(/\D/g, ''))}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-xs font-mono text-slate-900 focus:border-blue-500 focus:bg-white"
+                  />
                 </div>
               </div>
-            ) : (
-              <div className="space-y-3">
-                <div className="bg-emerald-50 border border-emerald-300 rounded-xl p-3 flex items-center justify-between text-xs text-emerald-900">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-7 h-7 rounded-full bg-emerald-600 text-white font-bold flex items-center justify-center text-[11px]">
-                      {currentCitizen.fullName.slice(0, 1)}
-                    </div>
-                    <div>
-                      <div className="font-bold text-emerald-950 flex items-center gap-1.5">
-                        <span>{currentCitizen.fullName}</span>
-                        <span className="bg-emerald-200/80 text-emerald-900 text-[9px] font-extrabold px-1.5 rounded">Verified Citizen</span>
-                      </div>
-                      <div className="text-[10px] text-emerald-700 font-mono">+91 {currentCitizen.phone} • {currentCitizen.wardName}</div>
-                    </div>
-                  </div>
-                  <span className="text-[10px] text-emerald-700 font-medium hidden sm:inline">Linked to Verified Account</span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-[11px] font-bold text-slate-700 block mb-1">
-                      Urgency Level *
-                    </label>
-                    <select
-                      value={urgency}
-                      onChange={e => setUrgency(e.target.value as any)}
-                      className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-xs text-slate-900 capitalize font-bold focus:bg-white"
-                    >
-                      <option value="high" className="text-red-700 font-bold">High (Safety Hazard / Immediate Attention)</option>
-                      <option value="medium" className="text-amber-700 font-bold">Medium (Public Inconvenience)</option>
-                      <option value="low" className="text-blue-700 font-bold">Low (Routine Maintenance)</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="text-[11px] font-bold text-slate-700 block mb-1">
-                      Citizen Contact Mobile (Locked)
-                    </label>
-                    <input
-                      type="text"
-                      disabled
-                      value={`+91 ${currentCitizen.phone}`}
-                      className="w-full bg-slate-100 border border-slate-200 rounded-lg p-2 text-xs text-slate-600 font-mono cursor-not-allowed"
-                    />
-                  </div>
-                </div>
+              <div>
+                <label className="text-[11px] font-bold text-slate-700 block mb-1">
+                  Urgency Level *
+                </label>
+                <select
+                  value={urgency}
+                  onChange={e => setUrgency(e.target.value as any)}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-xs text-slate-900 capitalize font-bold focus:bg-white"
+                >
+                  <option value="high" className="text-red-700 font-bold">High (Safety Hazard / Immediate Attention)</option>
+                  <option value="medium" className="text-amber-700 font-bold">Medium (Public Inconvenience)</option>
+                  <option value="low" className="text-blue-700 font-bold">Low (Routine Maintenance)</option>
+                </select>
               </div>
-            )
+            </div>
           )}
 
           {/* Description */}
@@ -446,23 +403,6 @@ export const FieldSurveyModal: React.FC = () => {
             />
           </div>
 
-          {/* Geo-Tagged Photo Capture Simulation */}
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={handleSimulatePhoto}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 text-xs font-bold transition shadow-xs"
-            >
-              <Camera className="w-3.5 h-3.5 text-blue-600" />
-              <span>Attach Site Photo (Camera)</span>
-            </button>
-            {photoPreview && (
-              <span className="text-[11px] text-emerald-700 font-bold flex items-center gap-1">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Photo attached
-              </span>
-            )}
-          </div>
-
           {/* Submit */}
           <div className="pt-2 border-t border-slate-200 flex items-center justify-end gap-2">
             <button
@@ -472,26 +412,15 @@ export const FieldSurveyModal: React.FC = () => {
             >
               Cancel
             </button>
-            {formType === 'complaint' && !currentCitizen ? (
-              <button
-                type="button"
-                onClick={() => openCitizenAuthModal('signin', 'Citizen Authentication Required: Please sign in or register with your phone number and password to file an official grievance.')}
-                className="px-5 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white font-bold text-xs shadow-md transition active:scale-95 flex items-center gap-1.5"
-              >
-                <Lock className="w-4 h-4 text-white" />
-                <span>Sign In to Submit Grievance</span>
-              </button>
-            ) : (
-              <button
-                type="submit"
-                className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shadow-md shadow-blue-500/20 transition active:scale-95 flex items-center gap-1.5"
-              >
-                <FileCheck className="w-4 h-4 text-white" />
-                <span>
-                  {formType === 'field_survey' ? 'Commit Field Audit to GIS' : 'Submit Grievance to ULB'}
-                </span>
-              </button>
-            )}
+            <button
+              type="submit"
+              className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shadow-md shadow-blue-500/20 transition active:scale-95 flex items-center gap-1.5"
+            >
+              <FileCheck className="w-4 h-4 text-white" />
+              <span>
+                {formType === 'field_survey' ? 'Commit Field Audit to GIS' : 'Submit Grievance to ULB'}
+              </span>
+            </button>
           </div>
         </form>
       </div>

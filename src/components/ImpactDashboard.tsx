@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useMunicipal } from '../context/MunicipalContext';
 import { DateRangeFilter } from '../types';
 import { exportCouncilExcel, exportCouncilPdf } from '../utils/councilExport';
@@ -61,8 +61,13 @@ export const ImpactDashboard: React.FC = () => {
     : role === 'citizen_helpdesk' ? 'CITIZEN_DESK'
     : role;
 
-  // Filter items by DateRangeFilter
-  const now = Date.now();
+  // 60s ticker so overdue counts re-evaluate live without data changes
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60000);
+    return () => clearInterval(timer);
+  }, []);
+
   const rangeDays = dateRange === '7D' ? 7 : dateRange === '30D' ? 30 : 90;
   const cutoffTime = now - rangeDays * 86400000;
 
@@ -79,7 +84,7 @@ export const ImpactDashboard: React.FC = () => {
 
   const avgResolutionDays = resolvedWithTimestamps.length > 0
     ? (totalResolutionMs / (resolvedWithTimestamps.length * 86400000)).toFixed(1)
-    : '3.4';
+    : 'No data yet';
 
   // Overall baseline resolution days from wards
   const baselineAvgDays = (wards.reduce((s, w) => s + (w.baselineAvgResolutionDays || 15), 0) / (wards.length || 1)).toFixed(1);
@@ -93,7 +98,7 @@ export const ImpactDashboard: React.FC = () => {
 
   const dynamicSlaCompliance = resolvedComplaints.length > 0
     ? Math.round((resolvedWithinSlaCount / resolvedComplaints.length) * 100)
-    : 94;
+    : null;
 
   // Overdue grievances (past SLA deadline & not resolved)
   const overdueGrievancesCount = complaints.filter(c => {
@@ -120,7 +125,7 @@ export const ImpactDashboard: React.FC = () => {
   const todayAssignedCount = workOrders.filter(w => {
     const d = new Date(w.dueDate).getTime();
     return (w.status === 'assigned' || w.status === 'in_progress') && d >= todayStart.getTime() && d <= todayEnd.getTime();
-  }).length || 2;
+  }).length;
 
   const overdueFieldTasksCount = workOrders.filter(w => {
     return w.status !== 'resolved' && new Date(w.dueDate).getTime() < now;
@@ -136,21 +141,21 @@ export const ImpactDashboard: React.FC = () => {
   const unplannedZoneAssetsCount = assets.filter(a => a.landUseZone === 'Unplanned').length;
   const unplannedPct = assets.length > 0 ? Math.round((unplannedZoneAssetsCount / assets.length) * 100) : 18;
 
-  // Preventive savings dynamically computed
+  // Preventive savings dynamically computed from resolved work orders
   const resolvedWorkOrdersCount = workOrders.filter(w => w.status === 'resolved').length;
-  const preventiveSavingsINR = 1250000 + (resolvedWorkOrdersCount * 85000);
+  const preventiveSavingsINR = resolvedWorkOrdersCount * 85000;
 
-  // Category expenditure breakdown
+  // Category expenditure breakdown (pure live data)
   const costByCategory: Record<string, number> = { road: 0, drain: 0, streetlight: 0, park: 0 };
   assets.forEach(a => {
     costByCategory[a.category] = (costByCategory[a.category] || 0) + (a.estimatedRepairCost || 0);
   });
 
   const categoryDonutData = [
-    { name: 'Roads & Pavements', value: costByCategory.road || 450000, color: '#2563EB' },
-    { name: 'Stormwater Drains', value: costByCategory.drain || 380000, color: '#0284C7' },
-    { name: 'Streetlights', value: costByCategory.streetlight || 180000, color: '#F59E0B' },
-    { name: 'Civic Parks & Green', value: costByCategory.park || 240000, color: '#10B981' }
+    { name: 'Roads & Pavements', value: costByCategory.road || 0, color: '#2563EB' },
+    { name: 'Stormwater Drains', value: costByCategory.drain || 0, color: '#0284C7' },
+    { name: 'Streetlights', value: costByCategory.streetlight || 0, color: '#F59E0B' },
+    { name: 'Civic Parks & Green', value: costByCategory.park || 0, color: '#10B981' }
   ];
 
   // Ward-wise Bar Chart Data
@@ -271,7 +276,7 @@ export const ImpactDashboard: React.FC = () => {
 
         {/* 1. ADMIN_COMMISSIONER VIEW */}
         {normalizedRole === 'ADMIN_COMMISSIONER' && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
             {/* KPI 1: Open Critical Assets */}
             <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs hover:shadow-md transition space-y-1.5 bg-map-pattern">
               <div className="text-[11px] font-bold text-slate-500 uppercase flex items-center justify-between">
@@ -300,6 +305,20 @@ export const ImpactDashboard: React.FC = () => {
               </div>
             </div>
 
+            {/* KPI 2B: Overdue Work Orders */}
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs hover:shadow-md transition space-y-1.5 bg-map-pattern">
+              <div className="text-[11px] font-bold text-slate-500 uppercase flex items-center justify-between">
+                <span>Overdue Work Orders</span>
+                <Clock className="w-4 h-4 text-red-600" />
+              </div>
+              <div className="text-2xl font-black text-red-600 tabular-nums">
+                {overdueFieldTasksCount}
+              </div>
+              <div className="text-[11px] text-slate-500 font-medium">
+                Past scheduled completion date
+              </div>
+            </div>
+
             {/* KPI 3: SLA Compliance % */}
             <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs hover:shadow-md transition space-y-1.5 bg-map-pattern">
               <div className="text-[11px] font-bold text-slate-500 uppercase flex items-center justify-between">
@@ -307,11 +326,11 @@ export const ImpactDashboard: React.FC = () => {
                 <ShieldCheck className="w-4 h-4 text-emerald-600" />
               </div>
               <div className="text-2xl font-black text-emerald-700 tabular-nums">
-                {dynamicSlaCompliance}%
+                {dynamicSlaCompliance !== null ? `${dynamicSlaCompliance}%` : 'No data yet'}
               </div>
               <div className="text-[11px] text-emerald-600 font-semibold flex items-center gap-1">
                 <ArrowUpRight className="w-3.5 h-3.5" />
-                <span>+28% vs Pre-Pilot Baseline</span>
+                <span>Computed from resolved tickets</span>
               </div>
             </div>
 

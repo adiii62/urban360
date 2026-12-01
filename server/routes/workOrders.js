@@ -1,34 +1,24 @@
 import { Router } from 'express';
-import { queryAll, queryOne, execute } from '../db.js';
+import {
+  queryAll,
+  queryOne,
+  execute,
+  runTransaction,
+  mapWorkOrderRow
+} from '../db.js';
 import { requireRole } from '../auth.js';
+import {
+  nextWorkOrderSequence,
+  resolveWorkOrderCascade
+} from '../services/workOrders.js';
+import { broadcast } from '../events.js';
 
 const router = Router();
 
 // GET all work orders
 router.get('/', (req, res) => {
   try {
-    const rows = queryAll('SELECT * FROM work_orders ORDER BY created_at DESC').map(w => ({
-      id: w.id,
-      workOrderNumber: w.work_order_number,
-      title: w.title,
-      description: w.description,
-      assetId: w.asset_id,
-      assetName: w.asset_name,
-      category: w.category,
-      wardId: w.ward_id,
-      wardName: w.ward_name,
-      status: w.status,
-      priority: w.priority,
-      estimatedBudget: w.estimated_budget,
-      actualCost: w.actual_cost,
-      assignedContractor: w.assigned_contractor,
-      engineerInCharge: w.engineer_in_charge,
-      createdAt: w.created_at,
-      dueDate: w.due_date,
-      resolvedAt: w.resolved_at,
-      approvalStatus: w.approval_status || 'APPROVED',
-      progressLogs: JSON.parse(w.progress_logs_json || '[]')
-    }));
+    const rows = queryAll('SELECT * FROM work_orders ORDER BY created_at DESC').map(mapWorkOrderRow);
     res.json(rows);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -39,16 +29,14 @@ router.get('/', (req, res) => {
 router.post('/', (req, res) => {
   try {
     const wo = req.body;
-    const id = wo.id || `WO-${Date.now().toString(36).toUpperCase()}`;
-    const workOrderNumber = wo.workOrderNumber || `WO-2026-${Math.floor(1000 + Math.random() * 9000)}`;
+    const seq = nextWorkOrderSequence();
+    const id = wo.id || seq.id;
+    const workOrderNumber = wo.workOrderNumber || seq.workOrderNumber;
     const now = new Date().toISOString();
 
-    // Check system threshold for high cost
     const thresholdRow = queryOne("SELECT value FROM system_settings WHERE key = 'approvalCostThresholdInr'");
     const threshold = thresholdRow ? Number(thresholdRow.value) : 25000;
     const estBudget = Number(wo.estimatedBudget || 0);
-
-    // If budget > threshold, requires commissioner approval
     const approvalStatus = estBudget > threshold ? 'PENDING_APPROVAL' : 'APPROVED';
 
     const initialLog = {
@@ -64,8 +52,8 @@ router.post('/', (req, res) => {
         id, work_order_number, title, description, asset_id, asset_name,
         category, ward_id, ward_name, status, priority, estimated_budget,
         actual_cost, assigned_contractor, engineer_in_charge, created_at,
-        due_date, resolved_at, approval_status, progress_logs_json
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        due_date, resolved_at, approval_status, complaint_id, progress_logs_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `, [
       id,
       workOrderNumber,
@@ -86,15 +74,16 @@ router.post('/', (req, res) => {
       wo.dueDate || new Date(Date.now() + 3 * 86400000).toISOString(),
       null,
       approvalStatus,
+      wo.complaintId || null,
       JSON.stringify([initialLog])
     ]);
 
-    // Link to asset if assetId provided
     if (wo.assetId) {
       execute('UPDATE assets SET linked_work_order_id = ? WHERE id = ?', [id, wo.assetId]);
     }
 
-    const created = queryOne('SELECT * FROM work_orders WHERE id = ?', [id]);
+    const created = mapWorkOrderRow(queryOne('SELECT * FROM work_orders WHERE id = ?', [id]));
+    broadcast('workorder.created', { workOrder: created });
     res.status(201).json(created);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -111,9 +100,16 @@ router.patch('/:id', (req, res) => {
     if (!existing) return res.status(404).json({ error: 'Work order not found' });
 
     const newStatus = status || existing.status;
-    const resolvedAt = newStatus === 'resolved' ? new Date().toISOString() : existing.resolved_at;
-    const newActualCost = actualSpent !== undefined ? Number(actualSpent) : existing.actual_cost;
 
+    if (newStatus === 'resolved') {
+      const cascade = runTransaction(() =>
+        resolveWorkOrderCascade(id, { note, actualSpent, user: req.user })
+      );
+      broadcast('workorder.updated', cascade);
+      return res.json({ success: true, ...cascade });
+    }
+
+    const newActualCost = actualSpent !== undefined ? Number(actualSpent) : existing.actual_cost;
     const logs = JSON.parse(existing.progress_logs_json || '[]');
     if (note) {
       logs.push({
@@ -127,35 +123,19 @@ router.patch('/:id', (req, res) => {
 
     execute(`
       UPDATE work_orders
-      SET status = ?, resolved_at = ?, actual_cost = ?, progress_logs_json = ?
+      SET status = ?, actual_cost = ?, progress_logs_json = ?
       WHERE id = ?
-    `, [newStatus, resolvedAt, newActualCost, JSON.stringify(logs), id]);
+    `, [newStatus, newActualCost, JSON.stringify(logs), id]);
 
-    // If work order is resolved, mark underlying asset condition back to 'good' and field verified!
-    if (newStatus === 'resolved' && existing.asset_id) {
-      const today = new Date().toISOString().slice(0, 10);
-      execute(`
-        UPDATE assets
-        SET condition = 'good', is_high_priority_gap = 0,
-            provenance = 'FIELD_VERIFIED', verified_by = ?, verified_date = ?
-        WHERE id = ?
-      `, [req.user?.fullName || 'Verified by Field Engineer', today, existing.asset_id]);
-
-      // Resolve linked complaints for this asset
-      execute(`
-        UPDATE complaints
-        SET status = 'Resolved', resolved_at = ?
-        WHERE asset_id = ?
-      `, [new Date().toISOString(), existing.asset_id]);
-    }
-
-    res.json({ success: true, id, status: newStatus });
+    const updated = mapWorkOrderRow(queryOne('SELECT * FROM work_orders WHERE id = ?', [id]));
+    broadcast('workorder.updated', { workOrder: updated });
+    res.json({ success: true, workOrder: updated });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-// POST bulk updates (Bulk Assign, Bulk Priority, Bulk Due Date)
+// POST bulk updates (Bulk Assign, Bulk Priority, Bulk Due Date, Bulk Status)
 router.post('/bulk', (req, res) => {
   try {
     const { ids, action, value } = req.body;
@@ -163,19 +143,51 @@ router.post('/bulk', (req, res) => {
       return res.status(400).json({ error: 'ids array is required' });
     }
 
-    for (const id of ids) {
-      if (action === 'assign_contractor') {
-        execute('UPDATE work_orders SET assigned_contractor = ? WHERE id = ?', [String(value), id]);
-      } else if (action === 'set_priority') {
-        execute('UPDATE work_orders SET priority = ? WHERE id = ?', [String(value), id]);
-      } else if (action === 'update_due_date') {
-        execute('UPDATE work_orders SET due_date = ? WHERE id = ?', [String(value), id]);
-      } else if (action === 'set_status') {
-        execute('UPDATE work_orders SET status = ? WHERE id = ?', [String(value), id]);
-      }
-    }
+    const updatedWorkOrders = [];
+    const updatedAssets = [];
+    const updatedComplaints = [];
 
-    res.json({ success: true, count: ids.length, action, value });
+    runTransaction(() => {
+      for (const id of ids) {
+        if (action === 'assign_contractor') {
+          execute('UPDATE work_orders SET assigned_contractor = ? WHERE id = ?', [String(value), id]);
+          const w = mapWorkOrderRow(queryOne('SELECT * FROM work_orders WHERE id = ?', [id]));
+          if (w) updatedWorkOrders.push(w);
+        } else if (action === 'set_priority') {
+          execute('UPDATE work_orders SET priority = ? WHERE id = ?', [String(value), id]);
+          const w = mapWorkOrderRow(queryOne('SELECT * FROM work_orders WHERE id = ?', [id]));
+          if (w) updatedWorkOrders.push(w);
+        } else if (action === 'update_due_date') {
+          execute('UPDATE work_orders SET due_date = ? WHERE id = ?', [String(value), id]);
+          const w = mapWorkOrderRow(queryOne('SELECT * FROM work_orders WHERE id = ?', [id]));
+          if (w) updatedWorkOrders.push(w);
+        } else if (action === 'set_status') {
+          if (String(value) === 'resolved') {
+            const cascade = resolveWorkOrderCascade(id, {
+              note: 'Bulk resolved by municipal operator.',
+              user: req.user
+            });
+            if (cascade) {
+              if (cascade.workOrder) updatedWorkOrders.push(cascade.workOrder);
+              if (cascade.asset) updatedAssets.push(cascade.asset);
+              if (cascade.complaints) updatedComplaints.push(...cascade.complaints);
+            }
+          } else {
+            execute('UPDATE work_orders SET status = ? WHERE id = ?', [String(value), id]);
+            const w = mapWorkOrderRow(queryOne('SELECT * FROM work_orders WHERE id = ?', [id]));
+            if (w) updatedWorkOrders.push(w);
+          }
+        }
+      }
+    });
+
+    broadcast('workorder.updated', {
+      workOrders: updatedWorkOrders,
+      assets: updatedAssets,
+      complaints: updatedComplaints
+    });
+
+    res.json({ success: true, count: ids.length, action, value, workOrders: updatedWorkOrders });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -205,7 +217,9 @@ router.post('/:id/approve', requireRole(['ADMIN_COMMISSIONER']), (req, res) => {
       WHERE id = ?
     `, [JSON.stringify(logs), id]);
 
-    res.json({ success: true, id, approvalStatus: 'APPROVED' });
+    const updated = mapWorkOrderRow(queryOne('SELECT * FROM work_orders WHERE id = ?', [id]));
+    broadcast('workorder.updated', { workOrder: updated });
+    res.json({ success: true, id, approvalStatus: 'APPROVED', workOrder: updated });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -234,7 +248,9 @@ router.post('/:id/reject', requireRole(['ADMIN_COMMISSIONER']), (req, res) => {
       WHERE id = ?
     `, [JSON.stringify(logs), id]);
 
-    res.json({ success: true, id, approvalStatus: 'REJECTED' });
+    const updated = mapWorkOrderRow(queryOne('SELECT * FROM work_orders WHERE id = ?', [id]));
+    broadcast('workorder.updated', { workOrder: updated });
+    res.json({ success: true, id, approvalStatus: 'REJECTED', workOrder: updated });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

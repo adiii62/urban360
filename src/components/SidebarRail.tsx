@@ -36,11 +36,9 @@ export const SidebarRail: React.FC = () => {
   const activeWorkOrdersCount = workOrders.filter(w => w.status !== 'resolved').length;
   const openComplaintsCount = complaints.filter(c => c.status !== 'Resolved').length;
   
-  // Pending approvals (High cost > 25k or pending approval or awaiting closure)
+  // Pending approvals badge equals workOrders with approvalStatus === 'PENDING_APPROVAL'
   const pendingApprovalsCount = workOrders.filter(
-    w => w.approvalStatus === 'PENDING_APPROVAL' || 
-         ((w.estimatedCost || w.budget || 0) > 25000 && w.approvalStatus !== 'APPROVED') ||
-         (w.status === 'resolved' && w.approvalStatus !== 'APPROVED')
+    w => w.approvalStatus === 'PENDING_APPROVAL'
   ).length;
 
   const activeBatchesCount = importBatches.filter(b => b.status === 'ACTIVE').length;

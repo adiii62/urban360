@@ -25,11 +25,20 @@ export const AssetRegistryView: React.FC = () => {
   const {
     assets,
     wards,
+    role,
     updateAssetCondition,
+    flagAssetCondition,
     flyToAsset,
     setIsImportModalOpen,
     addToast
   } = useMunicipal();
+
+  const isCitizenRole = role === 'citizen';
+  const [flaggingAsset, setFlaggingAsset] = useState<MunicipalAsset | null>(null);
+  const [flagReason, setFlagReason] = useState('');
+  const [flagUrgency, setFlagUrgency] = useState<'high' | 'medium' | 'low'>('medium');
+  const [flagError, setFlagError] = useState('');
+  const [isFlagging, setIsFlagging] = useState(false);
 
   const [search, setSearch] = useState('');
   const [selectedWard, setSelectedWard] = useState<number | 'all'>('all');
@@ -370,6 +379,18 @@ export const AssetRegistryView: React.FC = () => {
                             <span className="hidden sm:inline">Maps</span>
                           </a>
                           <button
+                            onClick={() => {
+                              setFlaggingAsset(asset);
+                              setFlagReason('');
+                              setFlagError('');
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 text-[11px] font-bold border border-amber-200 transition shadow-xs"
+                            title="Flag an infrastructure issue on this asset"
+                          >
+                            <AlertTriangle className="w-3 h-3" />
+                            <span>{isCitizenRole ? 'Report Issue' : 'Flag'}</span>
+                          </button>
+                          <button
                             onClick={() => flyToAsset(asset)}
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 text-[11px] font-bold border border-teal-200 transition shadow-xs"
                             title="Locate and open dossier on GIS command map"
@@ -387,6 +408,79 @@ export const AssetRegistryView: React.FC = () => {
           </table>
         </div>
       </div>
+
+      {/* Citizen / User Asset Flag Modal */}
+      {flaggingAsset && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Report Asset Condition Issue</h3>
+                <p className="text-[11px] text-slate-500 font-mono">{flaggingAsset.assetCode} • {flaggingAsset.name}</p>
+              </div>
+            </div>
+
+            {flagError && (
+              <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs font-semibold">
+                {flagError}
+              </div>
+            )}
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Issue Description *</label>
+                <textarea
+                  rows={3}
+                  value={flagReason}
+                  onChange={e => setFlagReason(e.target.value)}
+                  placeholder="Describe the defect or hazard observed..."
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 text-xs text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Urgency</label>
+                <select
+                  value={flagUrgency}
+                  onChange={e => setFlagUrgency(e.target.value as any)}
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2 text-xs font-bold text-slate-800"
+                >
+                  <option value="high">High (Safety Hazard)</option>
+                  <option value="medium">Medium (Needs Repair)</option>
+                  <option value="low">Low (Minor)</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setFlaggingAsset(null)}
+                className="px-3.5 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isFlagging}
+                onClick={async () => {
+                  setIsFlagging(true);
+                  setFlagError('');
+                  const res = await flagAssetCondition(flaggingAsset.id, flagReason, flagUrgency);
+                  setIsFlagging(false);
+                  if (!res.success) {
+                    setFlagError(res.error || 'Failed to flag asset.');
+                  } else {
+                    setFlaggingAsset(null);
+                  }
+                }}
+                className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-sm disabled:opacity-50"
+              >
+                {isFlagging ? 'Submitting...' : 'Submit Flag'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

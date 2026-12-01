@@ -1,18 +1,12 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useMunicipal } from '../context/MunicipalContext';
 import { AssetCategory } from '../types';
 import {
-  MapPin,
   Navigation,
-  Camera,
-  Trash2,
   CheckCircle2,
   AlertCircle,
-  Sparkles,
-  Layers,
   ArrowRight,
   ShieldCheck,
-  Building2,
   Clock,
   Car,
   Droplets,
@@ -32,56 +26,17 @@ export interface ComplaintFormData {
   wardId: number;
   wardName: string;
   coordinates: [number, number];
-  photoUrl?: string;
+  citizenName: string;
   phone: string;
   linkedAssetId?: string;
   linkedAssetName?: string;
 }
 
 export interface ComplaintFormProps {
-  phone: string;
+  phone?: string;
   onSubmit?: (data: ComplaintFormData) => void;
   onCancel?: () => void;
   lang?: 'en' | 'hi';
-}
-
-// Resizes a user photo to max 800px width/height via HTML5 canvas to save memory and local storage
-async function resizePhoto(file: File, maxDimension: number = 800): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = e => {
-      const img = new Image();
-      img.onload = () => {
-        let width = img.width;
-        let height = img.height;
-
-        if (width > maxDimension || height > maxDimension) {
-          if (width > height) {
-            height = Math.round((height * maxDimension) / width);
-            width = maxDimension;
-          } else {
-            width = Math.round((width * maxDimension) / height);
-            height = maxDimension;
-          }
-        }
-
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.drawImage(img, 0, 0, width, height);
-          resolve(canvas.toDataURL('image/jpeg', 0.82));
-        } else {
-          resolve(e.target?.result as string);
-        }
-      };
-      img.onerror = reject;
-      img.src = e.target?.result as string;
-    };
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
 }
 
 function generateComplaintNumber(): string {
@@ -102,7 +57,7 @@ const WARD_OPTIONS = [
 ];
 
 export const ComplaintForm: React.FC<ComplaintFormProps> = ({
-  phone,
+  phone: initialPhone = '',
   onSubmit,
   onCancel,
   lang = 'en'
@@ -110,10 +65,11 @@ export const ComplaintForm: React.FC<ComplaintFormProps> = ({
   const {
     addComplaint,
     findWardForCoordinates,
-    findNearestAsset,
-    wards
+    findNearestAsset
   } = useMunicipal();
 
+  const [citizenName, setCitizenName] = useState<string>('');
+  const [phone, setPhone] = useState<string>(initialPhone);
   const [category, setCategory] = useState<AssetCategory | 'other'>('road');
   const [selectedChip, setSelectedChip] = useState<string>('Pothole');
   const [customDescription, setCustomDescription] = useState<string>('');
@@ -122,27 +78,22 @@ export const ComplaintForm: React.FC<ComplaintFormProps> = ({
   const [isLocating, setIsLocating] = useState<boolean>(false);
   const [locationSuccess, setLocationSuccess] = useState<boolean>(false);
   const [detectedNearestAsset, setDetectedNearestAsset] = useState<{ id: string; name: string; distance: number } | null>(null);
-  
-  const [photoDataUrl, setPhotoDataUrl] = useState<string | null>(null);
-  const [isCompressingPhoto, setIsCompressingPhoto] = useState<boolean>(false);
 
   const [submittedComplaint, setSubmittedComplaint] = useState<ComplaintFormData | null>(null);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [formError, setFormError] = useState<string>('');
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
-
   const t = {
     en: {
       headerTitle: 'Report Civic Infrastructure Issue',
-      headerSubtitle: 'Authenticated via verified mobile number',
+      headerSubtitle: 'Direct municipal grievance submission — no login required',
       categoryLabel: '1. Select Category',
       quickChipsLabel: '2. Tap Common Issue (No typing needed)',
-      photoLabel: '3. Attach Photo (Optional)',
-      photoHelp: 'Opens phone camera or gallery. Auto-shrunk to 800px.',
-      takePhoto: 'Take Photo / Upload',
-      photoUploaded: 'Photo captured (Resized to ~800px)',
-      removePhoto: 'Remove photo',
+      contactLabel: '3. Your Details',
+      nameLabel: 'Full Name *',
+      namePlaceholder: 'e.g., Anil Agrawal',
+      phoneLabel: 'Mobile Number (10 digits) *',
+      phonePlaceholder: 'e.g., 9876543210',
       locationLabel: '4. Issue Location',
       useLocationBtn: 'Use my current location',
       locating: 'Accessing GPS...',
@@ -170,14 +121,14 @@ export const ComplaintForm: React.FC<ComplaintFormProps> = ({
     },
     hi: {
       headerTitle: 'नागरिक बुनियादी ढांचा समस्या दर्ज करें',
-      headerSubtitle: 'सत्यापित मोबाइल नंबर द्वारा प्रमाणित',
+      headerSubtitle: 'सीधी नगर निगम शिकायत — लॉगिन की आवश्यकता नहीं',
       categoryLabel: '१. श्रेणी चुनें',
       quickChipsLabel: '२. समस्या चुनें (टाइप करने की आवश्यकता नहीं)',
-      photoLabel: '३. फोटो संलग्न करें (वैकल्पिक)',
-      photoHelp: 'फोन कैमरा या गैलरी खुलती है। 800px तक संपीड़ित।',
-      takePhoto: 'फोटो लें / अपलोड करें',
-      photoUploaded: 'फोटो संलग्न (~800px संपीड़ित)',
-      removePhoto: 'फोटो हटाएं',
+      contactLabel: '३. आपका विवरण',
+      nameLabel: 'पूरा नाम *',
+      namePlaceholder: 'उदा., अनिल अग्रवाल',
+      phoneLabel: 'मोबाइल नंबर (10 अंक) *',
+      phonePlaceholder: 'उदा., 9876543210',
       locationLabel: '४. समस्या का स्थान',
       useLocationBtn: 'मेरी वर्तमान स्थिति का उपयोग करें',
       locating: 'जीपीएस खोज रहे हैं...',
@@ -312,25 +263,20 @@ export const ComplaintForm: React.FC<ComplaintFormProps> = ({
     }
   };
 
-  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    try {
-      setIsCompressingPhoto(true);
-      // Photo is shrunk to ~800px before saving so memory/storage doesn't fill up
-      const resized = await resizePhoto(file, 800);
-      setPhotoDataUrl(resized);
-      setIsCompressingPhoto(false);
-    } catch (err) {
-      console.error('Error compressing photo:', err);
-      setIsCompressingPhoto(false);
-    }
-  };
-
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
+
+    if (!citizenName.trim()) {
+      setFormError('Please enter your full name.');
+      return;
+    }
+
+    const cleanedPhone = phone.replace(/\D/g, '');
+    if (!/^[6-9]\d{9}$/.test(cleanedPhone)) {
+      setFormError('Please enter a valid 10-digit Indian mobile number (starting with 6–9).');
+      return;
+    }
 
     if (!selectedChip && !customDescription.trim()) {
       setFormError('Please select an issue chip or enter a description.');
@@ -339,7 +285,6 @@ export const ComplaintForm: React.FC<ComplaintFormProps> = ({
 
     setIsSubmitting(true);
 
-    const complaintNum = generateComplaintNumber();
     const chosenWard = WARD_OPTIONS.find(w => w.id === wardId) || WARD_OPTIONS[0];
 
     const finalTitle = selectedChip;
@@ -347,8 +292,22 @@ export const ComplaintForm: React.FC<ComplaintFormProps> = ({
       ? `${selectedChip} — ${customDescription.trim()}`
       : selectedChip;
 
+    // Await server-issued ticket number & auto-linked asset/work order
+    const created = await addComplaint({
+      title: finalTitle,
+      description: finalDescription,
+      category: category === 'other' ? 'road' : category,
+      wardId,
+      wardName: chosenWard.name,
+      assetId: detectedNearestAsset?.id,
+      citizenName: citizenName.trim(),
+      phone: `+91 ${cleanedPhone}`,
+      coordinates: coords,
+      urgency: 'high'
+    });
+
     const payload: ComplaintFormData = {
-      complaintNumber: complaintNum,
+      complaintNumber: created.ticketNumber,
       category,
       issueChip: selectedChip,
       title: finalTitle,
@@ -356,26 +315,11 @@ export const ComplaintForm: React.FC<ComplaintFormProps> = ({
       wardId,
       wardName: chosenWard.name,
       coordinates: coords,
-      photoUrl: photoDataUrl || undefined,
-      phone,
-      linkedAssetId: detectedNearestAsset?.id,
+      citizenName: citizenName.trim(),
+      phone: cleanedPhone,
+      linkedAssetId: created.assetId || detectedNearestAsset?.id,
       linkedAssetName: detectedNearestAsset?.name
     };
-
-    // Add complaint to existing grievance state
-    addComplaint({
-      title: payload.title,
-      description: payload.description,
-      category: category === 'other' ? 'road' : category,
-      wardId: payload.wardId,
-      wardName: payload.wardName,
-      assetId: payload.linkedAssetId,
-      citizenName: `Resident (+91 ${phone})`,
-      phone: `+91 ${phone}`,
-      coordinates: payload.coordinates,
-      urgency: 'high',
-      photoUrl: payload.photoUrl
-    });
 
     if (onSubmit) {
       onSubmit(payload);
@@ -443,21 +387,6 @@ export const ComplaintForm: React.FC<ComplaintFormProps> = ({
             </div>
           </div>
 
-          {/* Photo Thumbnail if attached */}
-          {submittedComplaint.photoUrl && (
-            <div className="flex items-center gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200">
-              <img
-                src={submittedComplaint.photoUrl}
-                alt="Captured Issue"
-                className="w-16 h-16 rounded-lg object-cover border border-slate-300"
-              />
-              <div className="text-xs">
-                <span className="font-bold text-slate-800 block">Civic Evidence Photo Attached</span>
-                <span className="text-[11px] text-slate-500">Stored at 800px compressed resolution</span>
-              </div>
-            </div>
-          )}
-
           {/* Action Buttons */}
           <div className="flex flex-col sm:flex-row items-center gap-2.5 pt-2">
             <button
@@ -465,7 +394,6 @@ export const ComplaintForm: React.FC<ComplaintFormProps> = ({
                 setSubmittedComplaint(null);
                 setSelectedChip(QUICK_CHIPS[category][0]);
                 setCustomDescription('');
-                setPhotoDataUrl(null);
               }}
               className="w-full sm:flex-1 py-3 px-4 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-700 font-bold text-xs flex items-center justify-center gap-2 transition"
             >
@@ -580,52 +508,40 @@ export const ComplaintForm: React.FC<ComplaintFormProps> = ({
           </div>
         </div>
 
-        {/* 3. Photo Upload with Phone Camera Support & 800px Shrinking */}
-        <div>
-          <label className="block text-xs font-bold text-slate-800 mb-1">
-            {t.photoLabel}
+        {/* 3. Citizen Name & Phone (No login required) */}
+        <div className="space-y-2 bg-slate-50 p-4 rounded-xl border border-slate-200">
+          <label className="block text-xs font-bold text-slate-800">
+            {t.contactLabel}
           </label>
-          <p className="text-[11px] text-slate-500 mb-2">{t.photoHelp}</p>
-
-          <input
-            type="file"
-            accept="image/*"
-            capture="environment"
-            ref={fileInputRef}
-            onChange={handlePhotoUpload}
-            className="hidden"
-          />
-
-          {photoDataUrl ? (
-            <div className="relative inline-block border-2 border-emerald-400 rounded-xl overflow-hidden shadow-sm">
-              <img
-                src={photoDataUrl}
-                alt="Compressed Evidence"
-                className="w-40 h-28 object-cover"
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                {t.nameLabel}
+              </label>
+              <input
+                type="text"
+                required
+                value={citizenName}
+                onChange={e => setCitizenName(e.target.value)}
+                placeholder={t.namePlaceholder}
+                className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
-              <button
-                type="button"
-                onClick={() => setPhotoDataUrl(null)}
-                className="absolute top-1.5 right-1.5 p-1 bg-red-600 hover:bg-red-700 text-white rounded-full shadow-md transition"
-                title={t.removePhoto}
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
-              <div className="absolute bottom-0 inset-x-0 bg-slate-900/80 text-white text-[9px] font-mono px-2 py-0.5 text-center">
-                ~800px JPEG
-              </div>
             </div>
-          ) : (
-            <button
-              type="button"
-              disabled={isCompressingPhoto}
-              onClick={() => fileInputRef.current?.click()}
-              className="flex items-center gap-2 px-4 py-2.5 rounded-xl border border-dashed border-blue-400 bg-blue-50/50 hover:bg-blue-100/50 text-blue-700 font-bold text-xs transition"
-            >
-              <Camera className="w-4 h-4 text-blue-600" />
-              <span>{isCompressingPhoto ? 'Resizing photo...' : t.takePhoto}</span>
-            </button>
-          )}
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                {t.phoneLabel}
+              </label>
+              <input
+                type="tel"
+                required
+                maxLength={10}
+                value={phone}
+                onChange={e => setPhone(e.target.value.replace(/\D/g, ''))}
+                placeholder={t.phonePlaceholder}
+                className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+          </div>
         </div>
 
         {/* 4. Location with "Use My Current Location" + Fallback Ward 5 (Ganj Mandi) */}

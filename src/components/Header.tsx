@@ -21,7 +21,6 @@ import {
   ExternalLink,
   ShieldAlert,
   Sliders,
-  LogOut,
   MapPin,
   X,
   FileSpreadsheet,
@@ -50,10 +49,7 @@ export const Header: React.FC = () => {
     workOrders,
     language,
     setLanguage,
-    setIsCommandPaletteOpen,
-    currentCitizen,
-    openCitizenAuthModal,
-    signOutCitizen
+    setIsCommandPaletteOpen
   } = useMunicipal();
 
   const [isNotifOpen, setIsNotifOpen] = useState(false);
@@ -477,34 +473,6 @@ export const Header: React.FC = () => {
         >
           <RotateCcw className="w-3.5 h-3.5 text-slate-400 hover:text-white" />
         </button>
-
-        {/* Citizen Profile indicator if citizen mode */}
-        {role === 'citizen' && (
-          currentCitizen ? (
-            <div className="hidden sm:flex items-center gap-1.5 pl-2 border-l border-slate-700 text-xs">
-              <div className="w-6 h-6 rounded-full bg-sky-600 text-white font-bold flex items-center justify-center text-[10px]">
-                {currentCitizen.fullName.slice(0, 1)}
-              </div>
-              <span className="text-slate-300 text-xs font-medium max-w-[90px] truncate">
-                {currentCitizen.fullName}
-              </span>
-              <button
-                onClick={signOutCitizen}
-                title="Sign out citizen"
-                className="text-slate-400 hover:text-red-400 p-0.5"
-              >
-                <LogOut className="w-3 h-3" />
-              </button>
-            </div>
-          ) : (
-            <button
-              onClick={() => openCitizenAuthModal('signin')}
-              className="bg-sky-600 hover:bg-sky-500 text-white text-xs px-2.5 py-1 rounded-lg font-medium transition"
-            >
-              Citizen Login
-            </button>
-          )
-        )}
       </div>
     </header>
   );

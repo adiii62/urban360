@@ -23,6 +23,8 @@ import {
 export const WorkOrdersView: React.FC = () => {
   const {
     workOrders,
+    complaints,
+    recentlyAddedWorkOrderIds,
     updateWorkOrderStatus,
     bulkUpdateWorkOrders,
     setSelectedAsset,
@@ -271,13 +273,19 @@ export const WorkOrdersView: React.FC = () => {
                     ordersInCol.map(order => {
                       const action = getNextStatusAction(order.status);
                       const isSelected = selectedIds.includes(order.id);
+                      const isNew = recentlyAddedWorkOrderIds.includes(order.id);
+                      const sourceComplaint = order.complaintId
+                        ? complaints.find(c => c.id === order.complaintId)
+                        : undefined;
 
                       return (
                         <div
                           key={order.id}
                           onClick={() => toggleSelectOrder(order.id)}
                           className={`bg-white border rounded-xl p-3 shadow-xs hover:shadow-md transition text-xs space-y-2.5 relative group cursor-pointer ${
-                            isSelected
+                            isNew
+                              ? 'border-emerald-500 ring-2 ring-emerald-300 bg-emerald-50/20'
+                              : isSelected
                               ? 'border-blue-500 ring-2 ring-blue-400 bg-blue-50/30'
                               : 'border-slate-200 hover:border-blue-400'
                           }`}
@@ -309,9 +317,14 @@ export const WorkOrdersView: React.FC = () => {
                             </span>
                           </div>
 
-                          {/* Live SLA Countdown Timer Badge */}
-                          <div className="pt-0.5">
+                          {/* Live SLA Countdown Timer Badge & Source Grievance Chip */}
+                          <div className="pt-0.5 flex flex-wrap items-center gap-1.5">
                             <SlaBadge dueDate={order.dueDate} status={order.status} />
+                            {sourceComplaint && (
+                              <span className="text-[10px] font-mono font-bold bg-amber-50 text-amber-800 border border-amber-200 px-1.5 py-0.5 rounded">
+                                From grievance {sourceComplaint.ticketNumber}
+                              </span>
+                            )}
                           </div>
 
                           <h4 className="font-bold text-slate-900 leading-tight">

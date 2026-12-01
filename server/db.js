@@ -20,6 +20,12 @@ export async function initDB() {
     try {
       const fileBuffer = fs.readFileSync(DB_FILE);
       db = new SQL.Database(fileBuffer);
+      // Run safe schema migrations
+      const woCols = queryAll("PRAGMA table_info(work_orders)").map(c => c.name);
+      if (!woCols.includes('complaint_id')) {
+        db.run('ALTER TABLE work_orders ADD COLUMN complaint_id TEXT');
+        saveDB();
+      }
       console.log('[SQLite] Loaded existing database from urban360.sqlite');
       return db;
     } catch (e) {
@@ -148,6 +154,7 @@ function createSchema(database) {
       due_date TEXT,
       resolved_at TEXT,
       approval_status TEXT,
+      complaint_id TEXT,
       progress_logs_json TEXT
     );
 
@@ -398,12 +405,115 @@ export function queryOne(sql, params = []) {
   return rows.length > 0 ? rows[0] : null;
 }
 
-export function execute(sql, params = []) {
+export function executeNoSave(sql, params = []) {
   const stmt = db.prepare(sql);
   stmt.bind(params);
   stmt.step();
   stmt.free();
+}
+
+export function execute(sql, params = []) {
+  executeNoSave(sql, params);
   saveDB();
+}
+
+export function runTransaction(fn) {
+  db.run('BEGIN TRANSACTION');
+  try {
+    const result = fn();
+    db.run('COMMIT');
+    saveDB();
+    return result;
+  } catch (err) {
+    try {
+      db.run('ROLLBACK');
+    } catch {
+      // ignore rollback error
+    }
+    throw err;
+  }
+}
+
+export function mapAssetRow(a) {
+  if (!a) return null;
+  return {
+    id: a.id,
+    assetCode: a.asset_code,
+    name: a.name,
+    category: a.category,
+    wardId: a.ward_id,
+    wardName: a.ward_name,
+    coordinates: [a.lat, a.lng],
+    landUseZone: a.land_use_zone,
+    condition: a.condition,
+    lastSurveyDate: a.last_survey_date,
+    inspectorName: a.inspector_name,
+    estimatedRepairCost: a.estimated_repair_cost,
+    specifications: JSON.parse(a.specifications_json || '{}'),
+    isHighPriorityGap: Boolean(a.is_high_priority_gap),
+    priorityScore: a.priority_score,
+    priorityReason: a.priority_reason,
+    linkedWorkOrderId: a.linked_work_order_id,
+    citizenComplaintCount: a.citizen_complaint_count,
+    photoUrl: a.photo_url,
+    notes: a.notes,
+    provenance: a.provenance,
+    verifiedBy: a.verified_by,
+    verifiedDate: a.verified_date,
+    importBatchId: a.import_batch_id
+  };
+}
+
+export function mapComplaintRow(c) {
+  if (!c) return null;
+  return {
+    id: c.id,
+    ticketNumber: c.ticket_number,
+    title: c.title,
+    description: c.description,
+    category: c.category,
+    wardId: c.ward_id,
+    wardName: c.ward_name,
+    assetId: c.asset_id,
+    citizenName: c.citizen_name,
+    phone: c.phone,
+    coordinates: [c.lat, c.lng],
+    urgency: c.urgency,
+    status: c.status,
+    submittedAt: c.submitted_at,
+    upvotes: c.upvotes,
+    photoUrl: c.photo_url,
+    citizenId: c.citizen_id,
+    slaDeadline: c.sla_deadline,
+    resolvedAt: c.resolved_at
+  };
+}
+
+export function mapWorkOrderRow(w) {
+  if (!w) return null;
+  return {
+    id: w.id,
+    workOrderNumber: w.work_order_number,
+    title: w.title,
+    description: w.description,
+    assetId: w.asset_id,
+    assetName: w.asset_name,
+    category: w.category,
+    wardId: w.ward_id,
+    wardName: w.ward_name,
+    status: w.status,
+    priority: w.priority,
+    estimatedBudget: w.estimated_budget,
+    actualCost: w.actual_cost,
+    assignedContractor: w.assigned_contractor,
+    engineerInCharge: w.engineer_in_charge,
+    createdAt: w.created_at,
+    dueDate: w.due_date,
+    resolvedAt: w.resolved_at,
+    approvalStatus: w.approval_status || 'APPROVED',
+    complaintId: w.complaint_id || undefined,
+    progressLogs: JSON.parse(w.progress_logs_json || '[]')
+  };
 }
 
 export function resetDatabase() {
@@ -521,6 +631,7 @@ export function getSnapshot() {
     dueDate: w.due_date,
     resolvedAt: w.resolved_at,
     approvalStatus: w.approval_status || 'APPROVED',
+    complaintId: w.complaint_id || undefined,
     progressLogs: JSON.parse(w.progress_logs_json || '[]')
   }));
 

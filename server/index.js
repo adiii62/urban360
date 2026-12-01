@@ -5,6 +5,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { initDB } from './db.js';
 import { authMiddleware } from './auth.js';
+import { sseHandler } from './events.js';
 
 import stateRouter from './routes/state.js';
 import authRouter from './routes/auth.js';
@@ -18,14 +19,14 @@ import adminRouter from './routes/admin.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = process.env.PORT || 3000;
+const PORT = process.env.PORT || 3001;
 const app = express();
 
 app.use(cors({
   origin: true,
   credentials: true
 }));
-app.use(express.json({ limit: '10mb' }));
+app.use(express.json({ limit: '1mb' }));
 app.use(cookieParser());
 app.use(authMiddleware);
 
@@ -38,6 +39,7 @@ app.use('/api/work-orders', workOrdersRouter);
 app.use('/api/import-batches', importBatchesRouter);
 app.use('/api/settings', settingsRouter);
 app.use('/api/admin', adminRouter);
+app.get('/api/events', sseHandler);
 
 app.get('/api/health', (req, res) => {
   res.json({

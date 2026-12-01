@@ -142,20 +142,6 @@ export interface CitizenComplaint {
   resolvedAt?: string;
 }
 
-export interface CitizenUser {
-  id: string;
-  fullName: string;
-  phone: string; // 10 digits without spaces
-  wardId: number;
-  wardName: string;
-  address?: string;
-  registeredAt: string;
-}
-
-export interface CitizenAccount extends CitizenUser {
-  password: string;
-}
-
 export interface ProgressLog {
   timestamp: string;
   status: WorkOrderStatus;
@@ -187,6 +173,7 @@ export interface WorkOrder {
   dueDate: string;
   resolvedAt?: string;
   approvalStatus?: 'PENDING_APPROVAL' | 'APPROVED' | 'REJECTED';
+  complaintId?: string;
   progressLogs: ProgressLog[];
 }
 

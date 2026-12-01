@@ -6,8 +6,6 @@ import {
   AssetCondition,
   MunicipalAsset,
   CitizenComplaint,
-  CitizenUser,
-  CitizenAccount,
   WorkOrder,
   WorkOrderStatus,
   WardInfo,
@@ -95,11 +93,14 @@ interface MunicipalContextType {
   importAssets: (newAssets: MunicipalAsset[], fileName?: string) => Promise<void>;
   bulkVerifyAssets: (assetIds: string[], surveyorName: string) => void;
   updateAssetCondition: (assetId: string, condition: AssetCondition, notes?: string) => void;
+  flagAssetCondition: (assetId: string, reason: string, urgency?: 'high' | 'medium' | 'low') => Promise<{ success: boolean; error?: string }>;
   createWorkOrderFromAsset: (assetId: string, details: { title: string; description: string; priority: 'high' | 'medium' | 'low'; budget: number; contractor: string; dueDate: string }) => WorkOrder;
   updateWorkOrderStatus: (workOrderId: string, status: WorkOrderStatus, note?: string, actualSpent?: number) => void;
   bulkUpdateWorkOrders: (ids: string[], action: string, value: any) => Promise<void>;
   updateWorkOrderApproval: (workOrderId: string, approvalStatus: 'APPROVED' | 'REJECTED', notes?: string) => Promise<void>;
-  addComplaint: (complaint: Omit<CitizenComplaint, 'id' | 'ticketNumber' | 'submittedAt' | 'upvotes' | 'status'>) => CitizenComplaint;
+  addComplaint: (complaint: Omit<CitizenComplaint, 'id' | 'ticketNumber' | 'submittedAt' | 'upvotes' | 'status'>) => Promise<CitizenComplaint>;
+  recentlyAddedComplaintIds: string[];
+  recentlyAddedWorkOrderIds: string[];
   upvoteComplaint: (id: string) => void;
   linkComplaintToAsset: (complaintId: string, assetId: string) => void;
   resetAllData: () => void;
@@ -117,16 +118,6 @@ interface MunicipalContextType {
   dateRange: DateRangeFilter;
   setDateRange: (range: DateRangeFilter) => void;
   refreshState: () => Promise<void>;
-  // Citizen Authentication
-  currentCitizen: CitizenUser | null;
-  isCitizenAuthModalOpen: boolean;
-  citizenAuthMode: 'signin' | 'signup';
-  citizenAuthPrompt: string;
-  openCitizenAuthModal: (mode?: 'signin' | 'signup', prompt?: string) => void;
-  closeCitizenAuthModal: () => void;
-  signInCitizen: (phone: string, password: string) => { success: boolean; message?: string };
-  signUpCitizen: (data: { fullName: string; phone: string; password: string; wardId: number; address?: string }) => { success: boolean; message?: string };
-  signOutCitizen: () => void;
 }
 
 const INITIAL_FILTERS: FilterState = {
@@ -346,6 +337,168 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   useEffect(() => {
     refreshState();
+  }, []);
+
+  const [recentlyAddedComplaintIds, setRecentlyAddedComplaintIds] = useState<string[]>([]);
+  const [recentlyAddedWorkOrderIds, setRecentlyAddedWorkOrderIds] = useState<string[]>([]);
+
+  const markRecentComplaint = (id: string) => {
+    setRecentlyAddedComplaintIds(prev => (prev.includes(id) ? prev : [...prev, id]));
+    setTimeout(() => {
+      setRecentlyAddedComplaintIds(prev => prev.filter(x => x !== id));
+    }, 5000);
+  };
+
+  const markRecentWorkOrder = (id: string) => {
+    setRecentlyAddedWorkOrderIds(prev => (prev.includes(id) ? prev : [...prev, id]));
+    setTimeout(() => {
+      setRecentlyAddedWorkOrderIds(prev => prev.filter(x => x !== id));
+    }, 5000);
+  };
+
+  const upsertComplaint = (c?: CitizenComplaint | null) => {
+    if (!c) return;
+    setComplaints(prev => {
+      const idx = prev.findIndex(x => x.id === c.id);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = c;
+        return next;
+      }
+      return [c, ...prev];
+    });
+  };
+
+  const upsertWorkOrder = (wo?: WorkOrder | null) => {
+    if (!wo) return;
+    setWorkOrders(prev => {
+      const idx = prev.findIndex(x => x.id === wo.id);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = wo;
+        return next;
+      }
+      return [wo, ...prev];
+    });
+  };
+
+  const upsertAsset = (a?: MunicipalAsset | null) => {
+    if (!a) return;
+    setAssets(prev => {
+      const idx = prev.findIndex(x => x.id === a.id);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = a;
+        return next;
+      }
+      return [a, ...prev];
+    });
+  };
+
+  // Real-time SSE listener with 5s polling fallback
+  useEffect(() => {
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
+    let es: EventSource | null = null;
+
+    const startPolling = () => {
+      if (!pollTimer) {
+        pollTimer = setInterval(refreshState, 5000);
+      }
+    };
+
+    try {
+      es = new EventSource('/api/events');
+
+      es.addEventListener('complaint.created', (e: MessageEvent) => {
+        try {
+          const data = JSON.parse(e.data);
+          if (data.complaint) {
+            upsertComplaint(data.complaint);
+            markRecentComplaint(data.complaint.id);
+            const isCritical = data.complaint.urgency === 'high' || data.asset?.condition === 'critical';
+            const targetTab = data.workOrder?.approvalStatus === 'PENDING_APPROVAL' ? 'approvals' : 'complaints';
+            setNotifications(prev => [
+              {
+                id: `notif-${data.complaint.id}`,
+                title: `New Grievance ${data.complaint.ticketNumber}`,
+                description: `${data.complaint.title} in ${data.complaint.wardName}`,
+                timestamp: 'Just now',
+                severity: isCritical ? 'critical' : 'warning',
+                read: false,
+                wardId: data.complaint.wardId,
+                targetTab,
+                targetCoordinates: data.complaint.coordinates
+              },
+              ...prev
+            ]);
+            addToast({
+              type: isCritical ? 'warning' : 'info',
+              title: `New grievance ${data.complaint.ticketNumber} in ${data.complaint.wardName}`,
+              message: data.workOrder
+                ? `Auto-linked work order ${data.workOrder.workOrderNumber} created.`
+                : data.complaint.title
+            });
+          }
+          if (data.asset) upsertAsset(data.asset);
+          if (data.workOrder) {
+            upsertWorkOrder(data.workOrder);
+            markRecentWorkOrder(data.workOrder.id);
+          }
+        } catch {
+          refreshState();
+        }
+      });
+
+      es.addEventListener('complaint.updated', (e: MessageEvent) => {
+        try {
+          const data = JSON.parse(e.data);
+          if (data.complaint) upsertComplaint(data.complaint);
+          if (data.asset) upsertAsset(data.asset);
+          if (data.workOrder) upsertWorkOrder(data.workOrder);
+        } catch {
+          refreshState();
+        }
+      });
+
+      es.addEventListener('workorder.created', (e: MessageEvent) => {
+        try {
+          const data = JSON.parse(e.data);
+          if (data.workOrder) {
+            upsertWorkOrder(data.workOrder);
+            markRecentWorkOrder(data.workOrder.id);
+          }
+        } catch {
+          refreshState();
+        }
+      });
+
+      es.addEventListener('workorder.updated', (e: MessageEvent) => {
+        try {
+          const data = JSON.parse(e.data);
+          if (data.workOrder) upsertWorkOrder(data.workOrder);
+          if (Array.isArray(data.workOrders)) data.workOrders.forEach(upsertWorkOrder);
+          if (data.asset) upsertAsset(data.asset);
+          if (Array.isArray(data.assets)) data.assets.forEach(upsertAsset);
+          if (Array.isArray(data.complaints)) data.complaints.forEach(upsertComplaint);
+        } catch {
+          refreshState();
+        }
+      });
+
+      es.addEventListener('asset.updated', () => refreshState());
+      es.addEventListener('state.reset', () => refreshState());
+
+      es.onerror = () => {
+        startPolling();
+      };
+    } catch {
+      startPolling();
+    }
+
+    return () => {
+      if (es) es.close();
+      if (pollTimer) clearInterval(pollTimer);
+    };
   }, []);
 
   // Map camera flights
@@ -575,6 +728,53 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     });
   };
 
+  const flagAssetCondition = async (
+    assetId: string,
+    reason: string,
+    urgency: 'high' | 'medium' | 'low' = 'medium'
+  ): Promise<{ success: boolean; error?: string }> => {
+    if (!reason.trim()) {
+      return { success: false, error: 'Please provide a reason for flagging this asset.' };
+    }
+    try {
+      const res = await fetch(`/api/assets/${assetId}/flag`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: reason.trim(), urgency })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return { success: false, error: data.error || `Request failed (${res.status})` };
+      }
+      if (data.asset) upsertAsset(data.asset);
+      addToast({
+        type: 'success',
+        title: 'Asset Flagged',
+        message: 'Thank you! Your condition report has been logged in the Asset Registry.'
+      });
+      return { success: true };
+    } catch {
+      // Offline/static fallback
+      setAssets(prev =>
+        prev.map(a =>
+          a.id === assetId
+            ? {
+                ...a,
+                citizenComplaintCount: (a.citizenComplaintCount || 0) + 1,
+                condition: urgency === 'high' ? 'critical' : a.condition
+              }
+            : a
+        )
+      );
+      addToast({
+        type: 'success',
+        title: 'Asset Flagged',
+        message: 'Your condition report has been logged.'
+      });
+      return { success: true };
+    }
+  };
+
   const createWorkOrderFromAsset = (
     assetId: string,
     details: { title: string; description: string; priority: 'high' | 'medium' | 'low'; budget: number; contractor: string; dueDate: string }
@@ -693,9 +893,38 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }).catch(console.error);
   };
 
-  const addComplaint = (complaintData: Omit<CitizenComplaint, 'id' | 'ticketNumber' | 'submittedAt' | 'upvotes' | 'status'>): CitizenComplaint => {
+  const addComplaint = async (
+    complaintData: Omit<CitizenComplaint, 'id' | 'ticketNumber' | 'submittedAt' | 'upvotes' | 'status'>
+  ): Promise<CitizenComplaint> => {
+    try {
+      const res = await fetch('/api/complaints', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(complaintData)
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const created: CitizenComplaint = data.complaint || data;
+        upsertComplaint(created);
+        if (data.asset) upsertAsset(data.asset);
+        if (data.workOrder) {
+          upsertWorkOrder(data.workOrder);
+          markRecentWorkOrder(data.workOrder.id);
+        }
+        markRecentComplaint(created.id);
+        addToast({
+          type: 'success',
+          title: 'Grievance Registered',
+          message: `Ticket #${created.ticketNumber} logged in municipal database.`
+        });
+        return created;
+      }
+    } catch {
+      // Fallback for static/offline preview
+    }
+
     const seq = Math.floor(Math.random() * 900 + 100);
-    const newComplaint: CitizenComplaint = {
+    const fallbackComplaint: CitizenComplaint = {
       ...complaintData,
       id: `CMP-${Date.now()}`,
       ticketNumber: `GRV-2026-${seq}`,
@@ -704,22 +933,14 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       upvotes: 1,
       slaDeadline: new Date(Date.now() + 48 * 3600000).toISOString()
     };
-
-    setComplaints(prev => [newComplaint, ...prev]);
-
-    fetch('/api/complaints', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(newComplaint)
-    }).catch(console.error);
-
+    upsertComplaint(fallbackComplaint);
+    markRecentComplaint(fallbackComplaint.id);
     addToast({
       type: 'success',
       title: 'Grievance Registered',
-      message: `Ticket #${newComplaint.ticketNumber} logged in municipal database.`
+      message: `Ticket #${fallbackComplaint.ticketNumber} logged.`
     });
-
-    return newComplaint;
+    return fallbackComplaint;
   };
 
   const upvoteComplaint = (id: string) => {
@@ -799,63 +1020,6 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     resetPilotDemoData();
   };
 
-  // Citizen Authentication
-  const [currentCitizen, setCurrentCitizen] = useState<CitizenUser | null>(null);
-  const [isCitizenAuthModalOpen, setIsCitizenAuthModalOpen] = useState(false);
-  const [citizenAuthMode, setCitizenAuthMode] = useState<'signin' | 'signup'>('signin');
-  const [citizenAuthPrompt, setCitizenAuthPrompt] = useState('Sign in to submit and track your grievance.');
-
-  const openCitizenAuthModal = (mode: 'signin' | 'signup' = 'signin', prompt?: string) => {
-    setCitizenAuthMode(mode);
-    if (prompt) setCitizenAuthPrompt(prompt);
-    setIsCitizenAuthModalOpen(true);
-  };
-
-  const closeCitizenAuthModal = () => setIsCitizenAuthModalOpen(false);
-
-  const signInCitizen = (phone: string, password: string) => {
-    const user: CitizenUser = {
-      id: `cit-${phone}`,
-      fullName: 'Shri R. K. Agrawal (Citizen)',
-      phone,
-      wardId: 1,
-      wardName: 'Ward 1: Kotwali & Subhash Chowk',
-      registeredAt: new Date().toISOString()
-    };
-    setCurrentCitizen(user);
-    closeCitizenAuthModal();
-    addToast({
-      type: 'success',
-      title: 'Citizen Logged In',
-      message: `Session verified for ${phone}.`
-    });
-    return { success: true };
-  };
-
-  const signUpCitizen = (data: { fullName: string; phone: string; password: string; wardId: number; address?: string }) => {
-    const user: CitizenUser = {
-      id: `cit-${data.phone}`,
-      fullName: data.fullName,
-      phone: data.phone,
-      wardId: data.wardId,
-      wardName: `Ward ${data.wardId}`,
-      registeredAt: new Date().toISOString()
-    };
-    setCurrentCitizen(user);
-    closeCitizenAuthModal();
-    addToast({
-      type: 'success',
-      title: 'Citizen Registered',
-      message: `Welcome, ${data.fullName}. Profile created.`
-    });
-    return { success: true };
-  };
-
-  const signOutCitizen = () => {
-    setCurrentCitizen(null);
-    addToast({ type: 'info', title: 'Signed Out', message: 'Citizen session ended.' });
-  };
-
   return (
     <MunicipalContext.Provider
       value={{
@@ -916,11 +1080,14 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         importAssets,
         bulkVerifyAssets,
         updateAssetCondition,
+        flagAssetCondition,
         createWorkOrderFromAsset,
         updateWorkOrderStatus,
         bulkUpdateWorkOrders,
         updateWorkOrderApproval,
         addComplaint,
+        recentlyAddedComplaintIds,
+        recentlyAddedWorkOrderIds,
         upvoteComplaint,
         linkComplaintToAsset,
         resetAllData,
@@ -936,16 +1103,7 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         setBufferRadius,
         dateRange,
         setDateRange,
-        refreshState,
-        currentCitizen,
-        isCitizenAuthModalOpen,
-        citizenAuthMode,
-        citizenAuthPrompt,
-        openCitizenAuthModal,
-        closeCitizenAuthModal,
-        signInCitizen,
-        signUpCitizen,
-        signOutCitizen
+        refreshState
       }}
     >
       {children}

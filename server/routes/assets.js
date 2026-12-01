@@ -1,6 +1,7 @@
 import { Router } from 'express';
-import { queryAll, queryOne, execute, saveDB } from '../db.js';
+import { queryAll, queryOne, execute, mapAssetRow } from '../db.js';
 import { requireRole } from '../auth.js';
+import { broadcast } from '../events.js';
 
 const router = Router();
 
@@ -90,8 +91,8 @@ router.post('/', requireRole(['ADMIN_COMMISSIONER', 'TOWN_PLANNER', 'FIELD_ENGIN
   }
 });
 
-// PATCH asset condition or notes
-router.patch('/:id', (req, res) => {
+// PATCH asset condition or notes (Officials only)
+router.patch('/:id', requireRole(['ADMIN_COMMISSIONER', 'TOWN_PLANNER', 'FIELD_ENGINEER']), (req, res) => {
   try {
     const { id } = req.params;
     const { condition, notes, inspectorName } = req.body;
@@ -119,8 +120,8 @@ router.patch('/:id', (req, res) => {
   }
 });
 
-// POST bulk verify assets
-router.post('/bulk-verify', (req, res) => {
+// POST bulk verify assets (Officials only)
+router.post('/bulk-verify', requireRole(['ADMIN_COMMISSIONER', 'TOWN_PLANNER', 'FIELD_ENGINEER']), (req, res) => {
   try {
     const { assetIds, surveyorName } = req.body;
     if (!Array.isArray(assetIds) || assetIds.length === 0) {
@@ -139,6 +140,46 @@ router.post('/bulk-verify', (req, res) => {
     }
 
     res.json({ success: true, count: assetIds.length });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST citizen asset condition flag (Citizen & Officer workflow)
+router.post('/:id/flag', (req, res) => {
+  try {
+    const { id } = req.params;
+    const { reason, urgency = 'medium' } = req.body || {};
+
+    if (!reason || typeof reason !== 'string' || !reason.trim()) {
+      return res.status(422).json({ error: 'Validation failed: reason is required.' });
+    }
+    if (!['high', 'medium', 'low'].includes(urgency)) {
+      return res.status(422).json({ error: 'Validation failed: urgency must be high, medium, or low.' });
+    }
+
+    const existing = queryOne('SELECT * FROM assets WHERE id = ?', [id]);
+    if (!existing) return res.status(404).json({ error: 'Asset not found' });
+
+    const newCount = Number(existing.citizen_complaint_count || 0) + 1;
+    const critThreshRow = queryOne("SELECT value FROM system_settings WHERE key = 'criticalComplaintsThreshold'");
+    const critThresh = critThreshRow ? Number(critThreshRow.value) : 3;
+
+    const shouldEscalate = urgency === 'high' || newCount >= critThresh;
+    const newCondition = shouldEscalate ? 'critical' : existing.condition;
+    const isGap = shouldEscalate ? 1 : existing.is_high_priority_gap;
+    const newScore = shouldEscalate ? Math.min(100, Number(existing.priority_score || 50) + 15) : existing.priority_score;
+
+    execute(`
+      UPDATE assets
+      SET citizen_complaint_count = ?, condition = ?, is_high_priority_gap = ?, priority_score = ?,
+          notes = ?
+      WHERE id = ?
+    `, [newCount, newCondition, isGap, newScore, `${existing.notes ? existing.notes + ' | ' : ''}Citizen Flag: ${reason.trim()}`, id]);
+
+    const updated = mapAssetRow(queryOne('SELECT * FROM assets WHERE id = ?', [id]));
+    broadcast('asset.updated', { asset: updated });
+    res.json({ success: true, asset: updated });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
