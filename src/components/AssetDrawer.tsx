@@ -49,6 +49,8 @@ export const AssetDrawer: React.FC = () => {
     setActiveTab,
     flyToAsset,
     linkComplaintToAsset,
+    updateComplaintStatus,
+    convertComplaintToWorkOrder,
     openSurveyModal,
     selectedSociety,
     setSelectedSociety,
@@ -605,10 +607,33 @@ export const AssetDrawer: React.FC = () => {
             </button>
           </div>
 
+          {/* Official Problem Review & Status Controls */}
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
+            <div className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+              Update Grievance Status
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {(['Submitted', 'Under Review', 'Work Order Created', 'Resolved'] as const).map(st => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => updateComplaintStatus(selectedComplaint.id, st)}
+                  className={`px-2 py-1.5 rounded-lg text-[10px] font-bold border transition ${
+                    selectedComplaint.status === st
+                      ? 'bg-blue-600 text-white border-blue-600'
+                      : 'bg-white text-slate-700 border-slate-200 hover:border-blue-400'
+                  }`}
+                >
+                  {st}
+                </button>
+              ))}
+            </div>
+          </div>
+
           {/* Convert to Work Order action button */}
           <button
             onClick={() => {
-              setActiveTab('work_orders');
+              convertComplaintToWorkOrder(selectedComplaint.id);
               setIsDrawerOpen(false);
             }}
             className="w-full bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold py-2.5 px-4 rounded-xl flex items-center justify-center gap-2 shadow-sm transition"

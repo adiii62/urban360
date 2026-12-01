@@ -6,6 +6,7 @@ import {
   AssetCondition,
   MunicipalAsset,
   CitizenComplaint,
+  CitizenUser,
   WorkOrder,
   WorkOrderStatus,
   WardInfo,
@@ -103,7 +104,17 @@ interface MunicipalContextType {
   recentlyAddedWorkOrderIds: string[];
   upvoteComplaint: (id: string) => void;
   linkComplaintToAsset: (complaintId: string, assetId: string) => void;
+  updateComplaintStatus: (complaintId: string, status: CitizenComplaint['status'], reviewNote?: string) => void;
+  convertComplaintToWorkOrder: (complaintId: string) => WorkOrder | null;
   resetAllData: () => void;
+  // Dummy Citizen Session
+  currentCitizen: CitizenUser | null;
+  isCitizenAuthModalOpen: boolean;
+  onCitizenAuthSuccess: (() => void) | null;
+  openCitizenAuthModal: (onSuccess?: () => void) => void;
+  closeCitizenAuthModal: () => void;
+  signInCitizen: (data: { fullName: string; phone: string; wardId: number; wardName?: string }) => void;
+  signOutCitizen: () => void;
   // Batches, Settings, i18n & Buffers
   importBatches: ImportBatch[];
   rollbackBatch: (batchId: string) => Promise<{ success: boolean; error?: string }>;
@@ -199,26 +210,64 @@ function getDistanceMeters(lat1: number, lon1: number, lat2: number, lon2: numbe
   return R * c;
 }
 
+const MVP_STORAGE_KEY = 'urban360_mvp_v1';
+
+function loadMvpState() {
+  try {
+    const raw = localStorage.getItem(MVP_STORAGE_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
 export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const pilotCity = "Raigarh Municipal Corporation (Chhattisgarh)";
+  const saved = React.useMemo(() => loadMvpState(), []);
 
-  // Core state loaded from SQLite API
-  const [wards, setWards] = useState<WardInfo[]>(INITIAL_WARDS);
+  // Core state hydrated from localStorage or mockMunicipalData
+  const [wards, setWards] = useState<WardInfo[]>(saved?.wards || INITIAL_WARDS);
   const landUsePolygons = INITIAL_LAND_USE_POLYGONS;
-  const [assets, setAssets] = useState<MunicipalAsset[]>(INITIAL_ASSETS);
-  const [complaints, setComplaints] = useState<CitizenComplaint[]>(INITIAL_COMPLAINTS);
-  const [workOrders, setWorkOrders] = useState<WorkOrder[]>(INITIAL_WORK_ORDERS);
-  const [societies, setSocieties] = useState<HousingSociety[]>(HOUSING_SOCIETIES);
-  const [importBatches, setImportBatches] = useState<ImportBatch[]>(DEFAULT_IMPORT_BATCHES);
-  const [systemSettings, setSystemSettings] = useState<SystemSettings>(DEFAULT_SETTINGS);
+  const [assets, setAssets] = useState<MunicipalAsset[]>(saved?.assets || INITIAL_ASSETS);
+  const [complaints, setComplaints] = useState<CitizenComplaint[]>(saved?.complaints || INITIAL_COMPLAINTS);
+  const [workOrders, setWorkOrders] = useState<WorkOrder[]>(saved?.workOrders || INITIAL_WORK_ORDERS);
+  const [societies, setSocieties] = useState<HousingSociety[]>(saved?.societies || HOUSING_SOCIETIES);
+  const [importBatches, setImportBatches] = useState<ImportBatch[]>(saved?.importBatches || DEFAULT_IMPORT_BATCHES);
+  const [systemSettings, setSystemSettings] = useState<SystemSettings>(saved?.systemSettings || DEFAULT_SETTINGS);
+  const [currentCitizen, setCurrentCitizen] = useState<CitizenUser | null>(saved?.currentCitizen || null);
+  const [isCitizenAuthModalOpen, setIsCitizenAuthModalOpen] = useState(false);
+  const [onCitizenAuthSuccess, setOnCitizenAuthSuccess] = useState<(() => void) | null>(null);
 
   // Settings & preferences
-  const [language, setLanguageState] = useState<Language>('en');
-  const [bufferRadius, setBufferRadius] = useState<300 | 500 | 1000>(500);
+  const [language, setLanguageState] = useState<Language>(saved?.systemSettings?.language || 'en');
+  const [bufferRadius, setBufferRadius] = useState<300 | 500 | 1000>(saved?.systemSettings?.defaultBufferRadiusMeters || 500);
   const [dateRange, setDateRange] = useState<DateRangeFilter>('30D');
 
   // Role state
-  const [role, setRoleState] = useState<UserRole>('ADMIN_COMMISSIONER');
+  const [role, setRoleState] = useState<UserRole>(saved?.role || 'ADMIN_COMMISSIONER');
+
+  // Persist entire MVP state to localStorage on change
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        MVP_STORAGE_KEY,
+        JSON.stringify({
+          wards,
+          assets,
+          complaints,
+          workOrders,
+          societies,
+          importBatches,
+          systemSettings,
+          currentCitizen,
+          role
+        })
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [wards, assets, complaints, workOrders, societies, importBatches, systemSettings, currentCitizen, role]);
 
   const setRole = (newRole: UserRole) => {
     setRoleState(newRole);
@@ -310,34 +359,8 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [choroplethMode, setChoroplethMode] = useState<ChoroplethMode>('none');
   const [flyToLocation, setFlyToLocation] = useState<[number, number] | null>(null);
 
-  // Sync state from SQLite API
-  const refreshState = async () => {
-    try {
-      const res = await fetch('/api/state');
-      if (res.ok) {
-        const data = await res.json();
-        if (data.wards) setWards(data.wards);
-        if (data.assets) setAssets(data.assets);
-        if (data.complaints) setComplaints(data.complaints);
-        if (data.workOrders) setWorkOrders(data.workOrders);
-        if (data.societies) setSocieties(data.societies);
-        if (data.importBatches) setImportBatches(data.importBatches);
-        if (data.settings) {
-          setSystemSettings(data.settings);
-          if (data.settings.language) setLanguageState(data.settings.language);
-          if (data.settings.defaultBufferRadiusMeters) setBufferRadius(data.settings.defaultBufferRadiusMeters);
-          if (data.settings.defaultChoropleth === 'DEFECT_DENSITY') setChoroplethMode('critical_assets');
-          else if (data.settings.defaultChoropleth === 'GRIEVANCE_VOLUME') setChoroplethMode('complaints');
-        }
-      }
-    } catch (err) {
-      console.warn('API sync warning (using in-memory fallback):', err);
-    }
-  };
-
-  useEffect(() => {
-    refreshState();
-  }, []);
+  // Frontend-only MVP: no /api/state or EventSource network calls
+  const refreshState = async () => {};
 
   const [recentlyAddedComplaintIds, setRecentlyAddedComplaintIds] = useState<string[]>([]);
   const [recentlyAddedWorkOrderIds, setRecentlyAddedWorkOrderIds] = useState<string[]>([]);
@@ -395,111 +418,8 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     });
   };
 
-  // Real-time SSE listener with 5s polling fallback
-  useEffect(() => {
-    let pollTimer: ReturnType<typeof setInterval> | null = null;
-    let es: EventSource | null = null;
-
-    const startPolling = () => {
-      if (!pollTimer) {
-        pollTimer = setInterval(refreshState, 5000);
-      }
-    };
-
-    try {
-      es = new EventSource('/api/events');
-
-      es.addEventListener('complaint.created', (e: MessageEvent) => {
-        try {
-          const data = JSON.parse(e.data);
-          if (data.complaint) {
-            upsertComplaint(data.complaint);
-            markRecentComplaint(data.complaint.id);
-            const isCritical = data.complaint.urgency === 'high' || data.asset?.condition === 'critical';
-            const targetTab = data.workOrder?.approvalStatus === 'PENDING_APPROVAL' ? 'approvals' : 'complaints';
-            setNotifications(prev => [
-              {
-                id: `notif-${data.complaint.id}`,
-                title: `New Grievance ${data.complaint.ticketNumber}`,
-                description: `${data.complaint.title} in ${data.complaint.wardName}`,
-                timestamp: 'Just now',
-                severity: isCritical ? 'critical' : 'warning',
-                read: false,
-                wardId: data.complaint.wardId,
-                targetTab,
-                targetCoordinates: data.complaint.coordinates
-              },
-              ...prev
-            ]);
-            addToast({
-              type: isCritical ? 'warning' : 'info',
-              title: `New grievance ${data.complaint.ticketNumber} in ${data.complaint.wardName}`,
-              message: data.workOrder
-                ? `Auto-linked work order ${data.workOrder.workOrderNumber} created.`
-                : data.complaint.title
-            });
-          }
-          if (data.asset) upsertAsset(data.asset);
-          if (data.workOrder) {
-            upsertWorkOrder(data.workOrder);
-            markRecentWorkOrder(data.workOrder.id);
-          }
-        } catch {
-          refreshState();
-        }
-      });
-
-      es.addEventListener('complaint.updated', (e: MessageEvent) => {
-        try {
-          const data = JSON.parse(e.data);
-          if (data.complaint) upsertComplaint(data.complaint);
-          if (data.asset) upsertAsset(data.asset);
-          if (data.workOrder) upsertWorkOrder(data.workOrder);
-        } catch {
-          refreshState();
-        }
-      });
-
-      es.addEventListener('workorder.created', (e: MessageEvent) => {
-        try {
-          const data = JSON.parse(e.data);
-          if (data.workOrder) {
-            upsertWorkOrder(data.workOrder);
-            markRecentWorkOrder(data.workOrder.id);
-          }
-        } catch {
-          refreshState();
-        }
-      });
-
-      es.addEventListener('workorder.updated', (e: MessageEvent) => {
-        try {
-          const data = JSON.parse(e.data);
-          if (data.workOrder) upsertWorkOrder(data.workOrder);
-          if (Array.isArray(data.workOrders)) data.workOrders.forEach(upsertWorkOrder);
-          if (data.asset) upsertAsset(data.asset);
-          if (Array.isArray(data.assets)) data.assets.forEach(upsertAsset);
-          if (Array.isArray(data.complaints)) data.complaints.forEach(upsertComplaint);
-        } catch {
-          refreshState();
-        }
-      });
-
-      es.addEventListener('asset.updated', () => refreshState());
-      es.addEventListener('state.reset', () => refreshState());
-
-      es.onerror = () => {
-        startPolling();
-      };
-    } catch {
-      startPolling();
-    }
-
-    return () => {
-      if (es) es.close();
-      if (pollTimer) clearInterval(pollTimer);
-    };
-  }, []);
+  // Frontend-only MVP: local state is already persisted in localStorage
+  useEffect(() => {}, []);
 
   // Map camera flights
   const flyToSociety = (soc: HousingSociety) => {
@@ -842,9 +762,16 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       resolvedAt: status === 'resolved' ? new Date().toISOString() : wo.resolvedAt
     } : wo));
 
-    if (status === 'resolved' && targetWO.assetId) {
-      setAssets(prev => prev.map(a => a.id === targetWO.assetId ? { ...a, condition: 'good', isHighPriorityGap: false } : a));
-      setComplaints(prev => prev.map(c => c.assetId === targetWO.assetId ? { ...c, status: 'Resolved' } : c));
+    if (status === 'resolved') {
+      if (targetWO.assetId) {
+        setAssets(prev => prev.map(a => a.id === targetWO.assetId ? { ...a, condition: 'good', isHighPriorityGap: false } : a));
+      }
+      const nowIso = new Date().toISOString();
+      setComplaints(prev => prev.map(c =>
+        (targetWO.complaintId && c.id === targetWO.complaintId) || (targetWO.assetId && c.assetId === targetWO.assetId)
+          ? { ...c, status: 'Resolved', resolvedAt: nowIso }
+          : c
+      ));
     }
 
     fetch(`/api/work-orders/${workOrderId}`, {
@@ -896,51 +823,238 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const addComplaint = async (
     complaintData: Omit<CitizenComplaint, 'id' | 'ticketNumber' | 'submittedAt' | 'upvotes' | 'status'>
   ): Promise<CitizenComplaint> => {
-    try {
-      const res = await fetch('/api/complaints', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(complaintData)
-      });
-      if (res.ok) {
-        const data = await res.json();
-        const created: CitizenComplaint = data.complaint || data;
-        upsertComplaint(created);
-        if (data.asset) upsertAsset(data.asset);
-        if (data.workOrder) {
-          upsertWorkOrder(data.workOrder);
-          markRecentWorkOrder(data.workOrder.id);
-        }
-        markRecentComplaint(created.id);
-        addToast({
-          type: 'success',
-          title: 'Grievance Registered',
-          message: `Ticket #${created.ticketNumber} logged in municipal database.`
-        });
-        return created;
-      }
-    } catch {
-      // Fallback for static/offline preview
+    const seq = Math.floor(1000 + Math.random() * 9000);
+    const slaHours =
+      complaintData.category === 'drain'
+        ? 24
+        : complaintData.category === 'streetlight'
+        ? 12
+        : complaintData.category === 'park'
+        ? 72
+        : 48;
+
+    let linkedAssetId = complaintData.assetId;
+    if (!linkedAssetId) {
+      const nearest = findNearestAsset(complaintData.coordinates[0], complaintData.coordinates[1], 350);
+      if (nearest) linkedAssetId = nearest.asset.id;
     }
 
-    const seq = Math.floor(Math.random() * 900 + 100);
-    const fallbackComplaint: CitizenComplaint = {
-      ...complaintData,
-      id: `CMP-${Date.now()}`,
-      ticketNumber: `GRV-2026-${seq}`,
-      status: 'Submitted',
-      submittedAt: new Date().toISOString(),
-      upvotes: 1,
-      slaDeadline: new Date(Date.now() + 48 * 3600000).toISOString()
+    const nowIso = new Date().toISOString();
+    const createdId = `CMP-${Date.now()}`;
+    const ticketNumber = `RMC-GRV-2026-${seq}`;
+    const linkedAsset = linkedAssetId ? assets.find(a => a.id === linkedAssetId) : undefined;
+    const woSeq = Math.floor(100 + Math.random() * 899);
+    const estBudget =
+      linkedAsset?.estimatedRepairCost && linkedAsset.estimatedRepairCost > 0
+        ? linkedAsset.estimatedRepairCost
+        : 35000;
+
+    const autoWorkOrder: WorkOrder = {
+      id: `WO-${Date.now()}`,
+      workOrderNumber: `RMC-WO-${woSeq}`,
+      title: `${complaintData.title} (${ticketNumber})`,
+      description: complaintData.description,
+      assetId: linkedAsset?.id || `AST-W0${complaintData.wardId}-GEN`,
+      assetName: linkedAsset?.name || `${complaintData.wardName} Civic Asset`,
+      category: complaintData.category,
+      wardId: complaintData.wardId,
+      wardName: complaintData.wardName,
+      status: 'assigned',
+      priority: complaintData.urgency === 'high' ? 'high' : complaintData.urgency === 'low' ? 'low' : 'medium',
+      estimatedBudget: estBudget,
+      assignedContractor: 'Raigarh ULB Rapid Response Maintenance Gang',
+      engineerInCharge: 'Er. Rakesh Verma (Ward Field Engineer)',
+      createdAt: nowIso,
+      dueDate: new Date(Date.now() + slaHours * 3600000).toISOString(),
+      approvalStatus: estBudget > systemSettings.approvalCostThresholdInr ? 'PENDING_APPROVAL' : 'APPROVED',
+      complaintId: createdId,
+      progressLogs: [
+        {
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          status: 'assigned',
+          note: `Auto-created from citizen grievance ${ticketNumber}.`,
+          updatedBy: 'Urban360 Auto-Dispatch',
+          role: 'System'
+        }
+      ]
     };
-    upsertComplaint(fallbackComplaint);
-    markRecentComplaint(fallbackComplaint.id);
+
+    const created: CitizenComplaint = {
+      ...complaintData,
+      id: createdId,
+      ticketNumber,
+      assetId: linkedAssetId,
+      status: 'Work Order Created',
+      submittedAt: nowIso,
+      upvotes: 1,
+      slaDeadline: new Date(Date.now() + slaHours * 3600000).toISOString(),
+      statusHistory: [
+        {
+          toStatus: 'Submitted',
+          note: 'Grievance registered via Urban360 Citizen Portal.',
+          changedBy: complaintData.citizenName,
+          createdAt: nowIso
+        },
+        {
+          fromStatus: 'Submitted',
+          toStatus: 'Work Order Created',
+          note: `Auto-dispatched ${autoWorkOrder.workOrderNumber}.`,
+          changedBy: 'Urban360 Auto-Dispatch',
+          createdAt: nowIso
+        }
+      ]
+    };
+
+    upsertComplaint(created);
+    upsertWorkOrder(autoWorkOrder);
+    markRecentComplaint(created.id);
+    markRecentWorkOrder(autoWorkOrder.id);
+
+    if (linkedAssetId) {
+      setAssets(prev =>
+        prev.map(a =>
+          a.id === linkedAssetId
+            ? {
+                ...a,
+                citizenComplaintCount: (a.citizenComplaintCount || 0) + 1,
+                condition: complaintData.urgency === 'high' ? 'critical' : a.condition,
+                isHighPriorityGap: complaintData.urgency === 'high' ? true : a.isHighPriorityGap
+              }
+            : a
+        )
+      );
+    }
+
     addToast({
       type: 'success',
       title: 'Grievance Registered',
-      message: `Ticket #${fallbackComplaint.ticketNumber} logged.`
+      message: `Ticket #${created.ticketNumber} logged.`
     });
-    return fallbackComplaint;
+    return created;
+  };
+
+  const updateComplaintStatus = (
+    complaintId: string,
+    status: CitizenComplaint['status'],
+    reviewNote?: string
+  ) => {
+    const nowIso = new Date().toISOString();
+    setComplaints(prev =>
+      prev.map(c => {
+        if (c.id !== complaintId) return c;
+        const history = c.statusHistory || [];
+        return {
+          ...c,
+          status,
+          resolvedAt: status === 'Resolved' ? nowIso : c.resolvedAt,
+          statusHistory: [
+            ...history,
+            {
+              fromStatus: c.status,
+              toStatus: status,
+              note: reviewNote || `Status updated to ${status}`,
+              changedBy: role,
+              createdAt: nowIso
+            }
+          ]
+        };
+      })
+    );
+    if (selectedComplaint?.id === complaintId) {
+      setSelectedComplaint(prev => (prev ? { ...prev, status } : null));
+    }
+    addToast({
+      type: 'info',
+      title: 'Grievance Status Updated',
+      message: `Complaint marked as ${status}.`
+    });
+  };
+
+  const convertComplaintToWorkOrder = (complaintId: string): WorkOrder | null => {
+    const target = complaints.find(c => c.id === complaintId);
+    if (!target) return null;
+
+    const linkedAsset = target.assetId ? assets.find(a => a.id === target.assetId) : undefined;
+    const seq = Math.floor(100 + Math.random() * 899);
+    const estBudget = linkedAsset?.estimatedRepairCost && linkedAsset.estimatedRepairCost > 0
+      ? linkedAsset.estimatedRepairCost
+      : 35000;
+    const nowIso = new Date().toISOString();
+
+    const newWO: WorkOrder = {
+      id: `WO-${Date.now()}`,
+      workOrderNumber: `RMC-WO-${seq}`,
+      title: `${target.title} (${target.ticketNumber})`,
+      description: target.description,
+      assetId: linkedAsset?.id || `AST-W0${target.wardId}-GEN`,
+      assetName: linkedAsset?.name || `${target.wardName} Civic Asset`,
+      category: target.category,
+      wardId: target.wardId,
+      wardName: target.wardName,
+      status: 'assigned',
+      priority: target.urgency === 'high' ? 'high' : target.urgency === 'low' ? 'low' : 'medium',
+      estimatedBudget: estBudget,
+      assignedContractor: 'Raigarh ULB Rapid Response Maintenance Gang',
+      engineerInCharge: 'Er. Rakesh Verma (Ward Field Engineer)',
+      createdAt: nowIso,
+      dueDate: target.slaDeadline || new Date(Date.now() + 48 * 3600000).toISOString(),
+      approvalStatus: estBudget > systemSettings.approvalCostThresholdInr ? 'PENDING_APPROVAL' : 'APPROVED',
+      complaintId: target.id,
+      progressLogs: [
+        {
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          status: 'assigned',
+          note: `Converted from citizen grievance ${target.ticketNumber}.`,
+          updatedBy: 'Municipal Command Center',
+          role
+        }
+      ]
+    };
+
+    upsertWorkOrder(newWO);
+    markRecentWorkOrder(newWO.id);
+    updateComplaintStatus(target.id, 'Work Order Created', `Linked to ${newWO.workOrderNumber}`);
+
+    addToast({
+      type: 'success',
+      title: 'Work Order Dispatched',
+      message: `${newWO.workOrderNumber} created from ${target.ticketNumber}.`
+    });
+    setActiveTab('work_orders');
+    return newWO;
+  };
+
+  const openCitizenAuthModal = (onSuccess?: () => void) => {
+    setOnCitizenAuthSuccess(() => onSuccess || null);
+    setIsCitizenAuthModalOpen(true);
+  };
+
+  const closeCitizenAuthModal = () => {
+    setIsCitizenAuthModalOpen(false);
+    setOnCitizenAuthSuccess(null);
+  };
+
+  const signInCitizen = (data: { fullName: string; phone: string; wardId: number; wardName?: string }) => {
+    const wardObj = wards.find(w => w.id === data.wardId);
+    const user: CitizenUser = {
+      id: `cit-${data.phone}`,
+      fullName: data.fullName,
+      phone: data.phone,
+      wardId: data.wardId,
+      wardName: data.wardName || wardObj?.name || `Ward ${data.wardId}`,
+      registeredAt: new Date().toISOString()
+    };
+    setCurrentCitizen(user);
+    addToast({
+      type: 'success',
+      title: 'Signed In as Citizen',
+      message: `Welcome, ${user.fullName} (${user.wardName})`
+    });
+  };
+
+  const signOutCitizen = () => {
+    setCurrentCitizen(null);
+    addToast({ type: 'info', title: 'Signed Out', message: 'Citizen session cleared.' });
   };
 
   const upvoteComplaint = (id: string) => {
@@ -984,36 +1098,30 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   };
 
   const resetPilotDemoData = async () => {
-    const applyLocalReset = () => {
-      setWards(INITIAL_WARDS);
-      setAssets(INITIAL_ASSETS);
-      setComplaints(INITIAL_COMPLAINTS);
-      setWorkOrders(INITIAL_WORK_ORDERS);
-      setSocieties(HOUSING_SOCIETIES);
-      setImportBatches(DEFAULT_IMPORT_BATCHES);
-      setSystemSettings(DEFAULT_SETTINGS);
-      setBufferRadius(500);
-      setLanguageState('en');
-      setSelectedAsset(null);
-      setSelectedComplaint(null);
-      setSelectedSociety(null);
-      setIsDrawerOpen(false);
-    };
-
     try {
-      const res = await fetch('/api/admin/reset-demo', { method: 'POST' });
-      if (res.ok) {
-        await refreshState();
-        setSelectedAsset(null);
-        setSelectedComplaint(null);
-        setSelectedSociety(null);
-        setIsDrawerOpen(false);
-      } else {
-        applyLocalReset();
-      }
+      localStorage.removeItem(MVP_STORAGE_KEY);
     } catch {
-      applyLocalReset();
+      // ignore
     }
+    setWards(INITIAL_WARDS);
+    setAssets(INITIAL_ASSETS);
+    setComplaints(INITIAL_COMPLAINTS);
+    setWorkOrders(INITIAL_WORK_ORDERS);
+    setSocieties(HOUSING_SOCIETIES);
+    setImportBatches(DEFAULT_IMPORT_BATCHES);
+    setSystemSettings(DEFAULT_SETTINGS);
+    setCurrentCitizen(null);
+    setBufferRadius(500);
+    setLanguageState('en');
+    setSelectedAsset(null);
+    setSelectedComplaint(null);
+    setSelectedSociety(null);
+    setIsDrawerOpen(false);
+    addToast({
+      type: 'info',
+      title: 'Demo Data Reset',
+      message: 'Restored all 5 wards, assets, complaints, work orders, and societies.'
+    });
   };
 
   const resetAllData = () => {
@@ -1090,7 +1198,16 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         recentlyAddedWorkOrderIds,
         upvoteComplaint,
         linkComplaintToAsset,
+        updateComplaintStatus,
+        convertComplaintToWorkOrder,
         resetAllData,
+        currentCitizen,
+        isCitizenAuthModalOpen,
+        onCitizenAuthSuccess,
+        openCitizenAuthModal,
+        closeCitizenAuthModal,
+        signInCitizen,
+        signOutCitizen,
         importBatches,
         rollbackBatch,
         systemSettings,

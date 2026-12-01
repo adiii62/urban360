@@ -19,15 +19,30 @@ export const CitizenPortalView: React.FC = () => {
     recentlyAddedComplaintIds,
     upvoteComplaint,
     wards,
-    language
+    language,
+    currentCitizen,
+    openCitizenAuthModal,
+    signOutCitizen,
+    setFlyToLocation,
+    setSelectedComplaint,
+    setSelectedAsset,
+    setIsDrawerOpen,
+    setActiveTab
   } = useMunicipal();
 
   const [search, setSearch] = useState('');
+  const [filterWard, setFilterWard] = useState<number | 'all'>('all');
   const [filterCategory, setFilterCategory] = useState<string>('all');
   const [filterStatus, setFilterStatus] = useState<string>('all');
+  const [filterScope, setFilterScope] = useState<'all' | 'my_grievances'>('all');
   const [isFilingModalOpen, setIsFilingModalOpen] = useState(false);
 
   const filtered = complaints.filter(c => {
+    if (filterScope === 'my_grievances' && currentCitizen) {
+      const isMine = c.citizenId === currentCitizen.id || c.phone.replace(/\D/g, '').includes(currentCitizen.phone);
+      if (!isMine) return false;
+    }
+    if (filterWard !== 'all' && c.wardId !== filterWard) return false;
     if (filterCategory !== 'all' && c.category !== filterCategory) return false;
     if (filterStatus !== 'all' && c.status !== filterStatus) return false;
     if (search.trim() !== '') {
@@ -49,7 +64,11 @@ export const CitizenPortalView: React.FC = () => {
   });
 
   const handleReportGrievanceClick = () => {
-    setIsFilingModalOpen(true);
+    if (!currentCitizen) {
+      openCitizenAuthModal(() => setIsFilingModalOpen(true));
+    } else {
+      setIsFilingModalOpen(true);
+    }
   };
 
   return (
@@ -141,6 +160,62 @@ export const CitizenPortalView: React.FC = () => {
         </div>
       </div>
 
+      {/* Dummy Citizen Session Bar */}
+      <div className="bg-blue-50/70 border border-blue-200 rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+        {currentCitizen ? (
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-blue-600 text-white font-bold flex items-center justify-center text-sm">
+              {currentCitizen.fullName.slice(0, 1)}
+            </div>
+            <div>
+              <div className="text-xs font-bold text-slate-900">{currentCitizen.fullName}</div>
+              <div className="text-[11px] font-mono text-blue-700">+91 {currentCitizen.phone} • {currentCitizen.wardName}</div>
+            </div>
+          </div>
+        ) : (
+          <div className="text-xs text-slate-600 font-medium">
+            Browsing as Guest — click <strong className="text-blue-700">1-Click Citizen Login</strong> to filter your grievances or auto-fill your details.
+          </div>
+        )}
+        <div className="flex items-center gap-2">
+          {currentCitizen ? (
+            <>
+              <div className="bg-white p-1 rounded-xl border border-blue-200 flex items-center gap-1 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setFilterScope('all')}
+                  className={`px-2.5 py-1 rounded-lg font-bold ${filterScope === 'all' ? 'bg-blue-600 text-white' : 'text-slate-600'}`}
+                >
+                  All Public Issues
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFilterScope('my_grievances')}
+                  className={`px-2.5 py-1 rounded-lg font-bold ${filterScope === 'my_grievances' ? 'bg-blue-600 text-white' : 'text-slate-600'}`}
+                >
+                  My Grievances
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={signOutCitizen}
+                className="px-3 py-1.5 rounded-xl bg-white border border-slate-300 text-xs font-bold text-slate-700 hover:bg-red-50 hover:text-red-700"
+              >
+                Sign Out
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => openCitizenAuthModal()}
+              className="px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-xs"
+            >
+              1-Click Citizen Login
+            </button>
+          )}
+        </div>
+      </div>
+
       {/* Grievance Filters & Search */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
         <div className="flex items-center gap-2 flex-1 max-w-sm">
@@ -157,6 +232,16 @@ export const CitizenPortalView: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
+          <select
+            value={filterWard}
+            onChange={e => setFilterWard(e.target.value === 'all' ? 'all' : Number(e.target.value))}
+            className="bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-700 font-medium focus:border-blue-500 shadow-xs"
+          >
+            <option value="all">All Wards</option>
+            {wards.map(w => (
+              <option key={w.id} value={w.id}>Ward {w.id}</option>
+            ))}
+          </select>
           <select
             value={filterCategory}
             onChange={e => setFilterCategory(e.target.value)}
@@ -247,32 +332,59 @@ export const CitizenPortalView: React.FC = () => {
                   {item.description}
                 </p>
 
+                {item.photoUrl && (
+                  <img
+                    src={item.photoUrl}
+                    alt={item.title}
+                    className="w-full h-28 object-cover rounded-xl border border-slate-200"
+                  />
+                )}
+
                 <div className="text-[11px] text-slate-500 flex items-center justify-between pt-1">
                   <span className="flex items-center gap-1 font-semibold text-blue-700">
                     <MapPin className="w-3 h-3 text-blue-600" />
                     {item.wardName}
                   </span>
                   <span className="text-[10px] text-slate-400 font-mono">
-                    {item.submittedAt}
+                    {new Date(item.submittedAt).toLocaleString('en-IN', {
+                      day: '2-digit',
+                      month: 'short',
+                      year: 'numeric',
+                      hour: '2-digit',
+                      minute: '2-digit'
+                    })}
                   </span>
                 </div>
               </div>
 
-              {/* Bottom bar: Upvote button & citizen info */}
-              <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
-                <div className="text-[10px] text-slate-500">
-                  Reported by <span className="text-slate-800 font-bold">{item.citizenName}</span>
+              {/* Bottom bar: Upvote, View on GIS Map / Review */}
+              <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-xs">
+                <div className="text-[10px] text-slate-500 truncate">
+                  By <span className="text-slate-800 font-bold">{item.citizenName}</span>
                 </div>
 
-                <button
-                  onClick={() => upvoteComplaint(item.id)}
-                  className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 transition active:scale-95 shadow-xs font-bold"
-                  title="Upvote this civic issue to prioritize it in municipal planning"
-                >
-                  <ThumbsUp className="w-3.5 h-3.5 text-blue-600" />
-                  <span className="font-black text-xs text-blue-700">{item.upvotes}</span>
-                  <span className="text-[10px] text-blue-600">Upvotes</span>
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFlyToLocation(item.coordinates);
+                      setSelectedAsset(null);
+                      setSelectedComplaint(item);
+                      setIsDrawerOpen(true);
+                      setActiveTab('map');
+                    }}
+                    className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-[10px] font-bold transition"
+                  >
+                    View on GIS Map / Review
+                  </button>
+                  <button
+                    onClick={() => upvoteComplaint(item.id)}
+                    className="flex items-center gap-1 px-2 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 transition active:scale-95 shadow-xs font-bold"
+                  >
+                    <ThumbsUp className="w-3 h-3 text-blue-600" />
+                    <span className="font-black text-[11px] text-blue-700">{item.upvotes}</span>
+                  </button>
+                </div>
               </div>
             </div>
           );

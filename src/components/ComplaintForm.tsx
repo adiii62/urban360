@@ -65,15 +65,17 @@ export const ComplaintForm: React.FC<ComplaintFormProps> = ({
   const {
     addComplaint,
     findWardForCoordinates,
-    findNearestAsset
+    findNearestAsset,
+    currentCitizen
   } = useMunicipal();
 
-  const [citizenName, setCitizenName] = useState<string>('');
-  const [phone, setPhone] = useState<string>(initialPhone);
+  const [citizenName, setCitizenName] = useState<string>(currentCitizen?.fullName || '');
+  const [phone, setPhone] = useState<string>(currentCitizen?.phone || initialPhone);
   const [category, setCategory] = useState<AssetCategory | 'other'>('road');
   const [selectedChip, setSelectedChip] = useState<string>('Pothole');
   const [customDescription, setCustomDescription] = useState<string>('');
-  const [wardId, setWardId] = useState<number>(1);
+  const [wardId, setWardId] = useState<number>(currentCitizen?.wardId || 1);
+  const [samplePhotoUrl, setSamplePhotoUrl] = useState<string | undefined>(undefined);
   const [coords, setCoords] = useState<[number, number]>([21.8974, 83.3950]);
   const [isLocating, setIsLocating] = useState<boolean>(false);
   const [locationSuccess, setLocationSuccess] = useState<boolean>(false);
@@ -292,7 +294,7 @@ export const ComplaintForm: React.FC<ComplaintFormProps> = ({
       ? `${selectedChip} — ${customDescription.trim()}`
       : selectedChip;
 
-    // Await server-issued ticket number & auto-linked asset/work order
+    // Await context-issued ticket number & auto-linked asset
     const created = await addComplaint({
       title: finalTitle,
       description: finalDescription,
@@ -300,10 +302,12 @@ export const ComplaintForm: React.FC<ComplaintFormProps> = ({
       wardId,
       wardName: chosenWard.name,
       assetId: detectedNearestAsset?.id,
+      citizenId: currentCitizen?.id,
       citizenName: citizenName.trim(),
       phone: `+91 ${cleanedPhone}`,
       coordinates: coords,
-      urgency: 'high'
+      urgency: 'high',
+      photoUrl: samplePhotoUrl
     });
 
     const payload: ComplaintFormData = {
@@ -430,6 +434,7 @@ export const ComplaintForm: React.FC<ComplaintFormProps> = ({
         </div>
         {onCancel && (
           <button
+            type="button"
             onClick={onCancel}
             className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white transition"
           >
@@ -439,6 +444,22 @@ export const ComplaintForm: React.FC<ComplaintFormProps> = ({
       </div>
 
       <form onSubmit={handleSubmit} className="p-6 space-y-5">
+        <div className="flex items-center justify-end">
+          <button
+            type="button"
+            onClick={() => {
+              setCategory('drain');
+              setSelectedChip('Clogged Storm Drain');
+              setCustomDescription('Waterlogging near main chowk market junction after evening rain.');
+              setSamplePhotoUrl('https://images.unsplash.com/photo-1515162816999-a0c47dc192f7?auto=format&fit=crop&w=600&q=80');
+              if (!citizenName) setCitizenName(currentCitizen?.fullName || 'Rajesh Sharma');
+              if (!phone) setPhone(currentCitizen?.phone || '9876543210');
+            }}
+            className="text-[11px] font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-2.5 py-1 rounded-lg transition"
+          >
+            ✨ Fill Sample Issue
+          </button>
+        </div>
         {formError && (
           <div className="flex items-start gap-2 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs">
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />

@@ -140,6 +140,22 @@ export interface CitizenComplaint {
   citizenId?: string;
   slaDeadline?: string;
   resolvedAt?: string;
+  statusHistory?: {
+    fromStatus?: string;
+    toStatus: string;
+    note?: string;
+    changedBy: string;
+    createdAt: string;
+  }[];
+}
+
+export interface CitizenUser {
+  id: string;
+  fullName: string;
+  phone: string;
+  wardId: number;
+  wardName: string;
+  registeredAt: string;
 }
 
 export interface ProgressLog {
