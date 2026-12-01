@@ -1,11 +1,15 @@
 # Urban360: Smarter Cities, Better Services
 ### Municipal Asset Management & GIS Spatial Intelligence Platform
-**Developed for the Seva Innovation Challenge 2026 — Pilot: Raigarh Municipal Corporation (Wards 1–4)**
+**Developed for the Seva Innovation Challenge 2026 — Pilot: Raigarh Municipal Corporation (Wards 1–5)**
+
+🌐 **Live Web Preview**: [https://adiii62.github.io/urban360/](https://adiii62.github.io/urban360/)  
+📦 **GitHub Repository**: [https://github.com/adiii62/urban360](https://github.com/adiii62/urban360)
 
 [![Vite](https://img.shields.io/badge/Vite-5.4-646CFF?style=flat&logo=vite)](https://vitejs.dev/)
 [![React](https://img.shields.io/badge/React-18.3-61DAFB?style=flat&logo=react)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.5-3178C6?style=flat&logo=typescript)](https://www.typescriptlang.org/)
 [![Tailwind CSS](https://img.shields.io/badge/TailwindCSS-3.4-38B2AC?style=flat&logo=tailwind-css)](https://tailwindcss.com/)
+[![SQLite](https://img.shields.io/badge/SQLite-sql.js-003B57?style=flat&logo=sqlite)](https://sql.js.org/)
 [![Leaflet](https://img.shields.io/badge/GIS-Leaflet%20%2B%20Google%20Maps-199900?style=flat&logo=leaflet)](https://leafletjs.com/)
 
 ---
@@ -61,10 +65,11 @@
 
 ## 🛠️ Technology Stack
 - **Frontend Core**: React 18, TypeScript, Vite
-- **GIS / Mapping**: Leaflet, React-Leaflet, Google Maps Tiles & API Integration, CartoDB Positron, Esri World Imagery
+- **Backend & Database**: Node.js, Express 5, WebAssembly SQLite (`sql.js`) with REST API (`/api/*`) & RBAC session middleware
+- **GIS / Mapping**: Leaflet, React-Leaflet, Google Maps Tiles & API Integration, OpenStreetMap, Esri World Imagery, 3D Cadastral Digital Twin
+- **Exports & Localization**: Multi-sheet Excel (`xlsx`), Executive Council Brief (`jspdf` + `jspdf-autotable`), Bilingual (`EN` | `हिं`)
 - **Styling & UI**: Tailwind CSS, Lucide React Icons, JetBrains Mono (tabular coordinates)
-- **Analytics**: Recharts
-- **State Management & Persistence**: React Context API with LocalStorage caching
+- **Analytics**: Recharts with role-based KPIs & live ROI calculations
 
 ---
 
@@ -78,14 +83,9 @@ cd urban360
 # 2. Install dependencies
 npm install
 
-# 3. Start development server
-npm run dev
-
-# 4. Build for production
+# 3. Build frontend & run full-stack server (API + Web on port 3000)
 npm run build
-
-# 5. Preview production build
-npm run preview
+npm run server
 ```
 
 ---

@@ -155,6 +155,18 @@ const INITIAL_LAYERS: MapLayerVisibility = {
   nightLighting: false
 };
 
+const DEFAULT_IMPORT_BATCHES: ImportBatch[] = [
+  {
+    id: 'BATCH-SEED-2026',
+    fileName: 'raigarh_ward_01_04_baseline_gis.csv',
+    uploadedBy: 'Commissioner Office (Pilot Launch)',
+    timestamp: '2026-11-15T09:30:00.000Z',
+    recordCount: INITIAL_ASSETS.length,
+    status: 'ACTIVE',
+    notes: 'Initial comprehensive spatial survey baseline for pilot wards in Raigarh.'
+  }
+];
+
 const DEFAULT_SETTINGS: SystemSettings = {
   defaultChoropleth: 'DEFECT_DENSITY',
   defaultBufferRadiusMeters: 500,
@@ -206,7 +218,7 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [complaints, setComplaints] = useState<CitizenComplaint[]>(INITIAL_COMPLAINTS);
   const [workOrders, setWorkOrders] = useState<WorkOrder[]>(INITIAL_WORK_ORDERS);
   const [societies, setSocieties] = useState<HousingSociety[]>(HOUSING_SOCIETIES);
-  const [importBatches, setImportBatches] = useState<ImportBatch[]>([]);
+  const [importBatches, setImportBatches] = useState<ImportBatch[]>(DEFAULT_IMPORT_BATCHES);
   const [systemSettings, setSystemSettings] = useState<SystemSettings>(DEFAULT_SETTINGS);
 
   // Settings & preferences
@@ -460,6 +472,28 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   };
 
   const importAssets = async (newAssets: MunicipalAsset[], fileName: string = 'imported_records.csv') => {
+    const applyLocalImport = () => {
+      const batchId = `BATCH-${Date.now()}`;
+      const tagged = newAssets.map(a => ({ ...a, importBatchId: batchId }));
+      setAssets(prev => [...tagged, ...prev]);
+      setImportBatches(prev => [
+        {
+          id: batchId,
+          fileName,
+          uploadedBy: 'Municipal GIS Operator',
+          timestamp: new Date().toISOString(),
+          recordCount: tagged.length,
+          status: 'ACTIVE'
+        },
+        ...prev
+      ]);
+      addToast({
+        type: 'success',
+        title: 'Batch Records Imported',
+        message: `Successfully indexed ${newAssets.length} municipal assets.`
+      });
+    };
+
     try {
       const res = await fetch('/api/import-batches', {
         method: 'POST',
@@ -473,23 +507,35 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           title: 'Batch Records Imported',
           message: `Successfully indexed ${newAssets.length} municipal assets into database.`
         });
+      } else {
+        applyLocalImport();
       }
     } catch {
-      setAssets(prev => [...newAssets, ...prev]);
+      applyLocalImport();
     }
   };
 
   const rollbackBatch = async (batchId: string) => {
+    const applyLocalRollback = () => {
+      setAssets(prev => prev.filter(a => a.importBatchId !== batchId));
+      setImportBatches(prev => prev.map(b => b.id === batchId ? { ...b, status: 'ROLLED_BACK' } : b));
+    };
+
     try {
       const res = await fetch(`/api/import-batches/${batchId}/rollback`, { method: 'POST' });
-      const data = await res.json();
       if (res.ok) {
         await refreshState();
         return { success: true };
       }
-      return { success: false, error: data.error };
-    } catch (e: any) {
-      return { success: false, error: e.message };
+      if (res.status === 404 || res.status === 405) {
+        applyLocalRollback();
+        return { success: true };
+      }
+      const data = await res.json().catch(() => ({}));
+      return { success: false, error: data.error || 'Rollback failed' };
+    } catch {
+      applyLocalRollback();
+      return { success: true };
     }
   };
 
@@ -717,6 +763,22 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   };
 
   const resetPilotDemoData = async () => {
+    const applyLocalReset = () => {
+      setWards(INITIAL_WARDS);
+      setAssets(INITIAL_ASSETS);
+      setComplaints(INITIAL_COMPLAINTS);
+      setWorkOrders(INITIAL_WORK_ORDERS);
+      setSocieties(HOUSING_SOCIETIES);
+      setImportBatches(DEFAULT_IMPORT_BATCHES);
+      setSystemSettings(DEFAULT_SETTINGS);
+      setBufferRadius(500);
+      setLanguageState('en');
+      setSelectedAsset(null);
+      setSelectedComplaint(null);
+      setSelectedSociety(null);
+      setIsDrawerOpen(false);
+    };
+
     try {
       const res = await fetch('/api/admin/reset-demo', { method: 'POST' });
       if (res.ok) {
@@ -725,9 +787,11 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         setSelectedComplaint(null);
         setSelectedSociety(null);
         setIsDrawerOpen(false);
+      } else {
+        applyLocalReset();
       }
-    } catch (e) {
-      console.error('Reset error:', e);
+    } catch {
+      applyLocalReset();
     }
   };
 
