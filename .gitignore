@@ -18,6 +18,11 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
+# SQLite WAL/SHM & uploads
+urban360.sqlite-wal
+urban360.sqlite-shm
+server/uploads/
+
 # Editor / OS
 .DS_Store
 .idea/

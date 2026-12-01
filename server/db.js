@@ -21,9 +21,53 @@ export async function initDB() {
       const fileBuffer = fs.readFileSync(DB_FILE);
       db = new SQL.Database(fileBuffer);
       // Run safe schema migrations
+      createSchema(db);
       const woCols = queryAll("PRAGMA table_info(work_orders)").map(c => c.name);
       if (!woCols.includes('complaint_id')) {
         db.run('ALTER TABLE work_orders ADD COLUMN complaint_id TEXT');
+        saveDB();
+      }
+      const compCols = queryAll("PRAGMA table_info(complaints)").map(c => c.name);
+      if (!compCols.includes('work_order_id')) {
+        db.run('ALTER TABLE complaints ADD COLUMN work_order_id TEXT');
+        saveDB();
+      }
+      if (!compCols.includes('issue_chip')) {
+        db.run('ALTER TABLE complaints ADD COLUMN issue_chip TEXT');
+        saveDB();
+      }
+      if (!compCols.includes('updated_at')) {
+        db.run('ALTER TABLE complaints ADD COLUMN updated_at TEXT');
+        saveDB();
+      }
+      if (!compCols.includes('resolution_notes')) {
+        db.run('ALTER TABLE complaints ADD COLUMN resolution_notes TEXT');
+        saveDB();
+      }
+      // Ensure Ward 5 exists for FK integrity
+      const ward5 = queryOne('SELECT id FROM wards WHERE id = 5');
+      if (!ward5) {
+        db.run(
+          `INSERT INTO wards (id, name, code, councillor, population, area_sq_km, population_density, health_score, color, boundary_json, baseline_resolution_days, monthly_budget_inr)
+           VALUES (5, 'Ward 5: Ganj Mandi & Railway Station Colony', 'RMC-W05', 'Shri Santosh Dewangan', 19450, 1.65, 11780, 72, '#8B5CF6', '[[21.898,83.402],[21.905,83.405],[21.903,83.415],[21.894,83.412],[21.898,83.402]]', 13.0, 2400000)`
+        );
+        saveDB();
+      }
+      // Seed demo citizens if empty
+      const citizenCount = queryOne('SELECT COUNT(*) as cnt FROM citizens');
+      if (citizenCount && citizenCount.cnt === 0) {
+        const nowIso = new Date().toISOString();
+        const demoCitizens = [
+          ['cit-9876543210', 'Rajesh Sharma', '9876543210', 'demo-hash-123', 1, 'Subhash Chowk, Ward 1', 1, nowIso],
+          ['cit-9827144521', 'Vikas Dewangan', '9827144521', 'demo-hash-123', 2, 'Sanjay Complex, Ward 2', 1, nowIso],
+          ['cit-9425288109', 'Priya Sahu', '9425288109', 'demo-hash-123', 3, 'Chakradhar Nagar, Ward 3', 1, nowIso]
+        ];
+        for (const c of demoCitizens) {
+          db.run(
+            'INSERT OR IGNORE INTO citizens (id, full_name, phone, password_hash, ward_id, address, is_phone_verified, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            c
+          );
+        }
         saveDB();
       }
       console.log('[SQLite] Loaded existing database from urban360.sqlite');
@@ -111,28 +155,67 @@ function createSchema(database) {
       import_batch_id TEXT
     );
 
+    CREATE TABLE IF NOT EXISTS citizens (
+      id TEXT PRIMARY KEY,
+      full_name TEXT NOT NULL,
+      phone TEXT UNIQUE NOT NULL,
+      password_hash TEXT,
+      ward_id INTEGER REFERENCES wards(id),
+      address TEXT,
+      is_phone_verified INTEGER DEFAULT 1,
+      created_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS complaints (
       id TEXT PRIMARY KEY,
-      ticket_number TEXT,
-      title TEXT,
-      description TEXT,
-      category TEXT,
-      ward_id INTEGER,
-      ward_name TEXT,
-      asset_id TEXT,
-      citizen_name TEXT,
-      phone TEXT,
-      lat REAL,
-      lng REAL,
-      urgency TEXT,
-      status TEXT,
-      submitted_at TEXT,
-      upvotes INTEGER,
+      ticket_number TEXT UNIQUE NOT NULL,
+      title TEXT NOT NULL,
+      description TEXT NOT NULL,
+      issue_chip TEXT,
+      category TEXT NOT NULL,
+      ward_id INTEGER NOT NULL REFERENCES wards(id),
+      ward_name TEXT NOT NULL,
+      asset_id TEXT REFERENCES assets(id) ON DELETE SET NULL,
+      work_order_id TEXT REFERENCES work_orders(id) ON DELETE SET NULL,
+      citizen_id TEXT REFERENCES citizens(id) ON DELETE SET NULL,
+      citizen_name TEXT NOT NULL,
+      phone TEXT NOT NULL,
+      lat REAL NOT NULL,
+      lng REAL NOT NULL,
+      urgency TEXT NOT NULL DEFAULT 'medium',
+      status TEXT NOT NULL DEFAULT 'Submitted',
+      submitted_at TEXT NOT NULL,
+      updated_at TEXT,
+      upvotes INTEGER NOT NULL DEFAULT 1,
       photo_url TEXT,
-      citizen_id TEXT,
-      sla_deadline TEXT,
-      resolved_at TEXT
+      sla_deadline TEXT NOT NULL,
+      resolved_at TEXT,
+      resolution_notes TEXT
     );
+
+    CREATE TABLE IF NOT EXISTS complaint_status_history (
+      id TEXT PRIMARY KEY,
+      complaint_id TEXT NOT NULL REFERENCES complaints(id) ON DELETE CASCADE,
+      from_status TEXT,
+      to_status TEXT NOT NULL,
+      note TEXT,
+      changed_by TEXT NOT NULL,
+      changed_by_role TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS complaint_upvotes (
+      complaint_id TEXT NOT NULL REFERENCES complaints(id) ON DELETE CASCADE,
+      voter_key TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (complaint_id, voter_key)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_complaints_ward ON complaints(ward_id);
+    CREATE INDEX IF NOT EXISTS idx_complaints_asset ON complaints(asset_id);
+    CREATE INDEX IF NOT EXISTS idx_complaints_status ON complaints(status);
+    CREATE INDEX IF NOT EXISTS idx_complaints_citizen ON complaints(citizen_id);
+    CREATE INDEX IF NOT EXISTS idx_complaints_ticket ON complaints(ticket_number);
 
     CREATE TABLE IF NOT EXISTS work_orders (
       id TEXT PRIMARY KEY,
@@ -281,7 +364,11 @@ function seedInitialData(database) {
 
   // 5. Complaints
   const insertComplaint = database.prepare(`
-    INSERT OR REPLACE INTO complaints VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT OR REPLACE INTO complaints (
+      id, ticket_number, title, description, category, ward_id, ward_name,
+      asset_id, citizen_name, phone, lat, lng, urgency, status,
+      submitted_at, upvotes, photo_url, citizen_id, sla_deadline, resolved_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   for (const c of seed.complaints) {
     insertComplaint.run([
@@ -311,7 +398,12 @@ function seedInitialData(database) {
 
   // 6. Work Orders
   const insertWO = database.prepare(`
-    INSERT OR REPLACE INTO work_orders VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT OR REPLACE INTO work_orders (
+      id, work_order_number, title, description, asset_id, asset_name,
+      category, ward_id, ward_name, status, priority, estimated_budget,
+      actual_cost, assigned_contractor, engineer_in_charge, created_at,
+      due_date, resolved_at, approval_status, progress_logs_json
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   for (const wo of seed.workOrders) {
     insertWO.run([
