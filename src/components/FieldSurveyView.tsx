@@ -20,10 +20,16 @@ export const FieldSurveyView: React.FC = () => {
     wards,
     addAsset,
     assets,
+    complaints,
+    submitFieldSurveyForComplaint,
     setActiveTab,
     flyToAsset,
     findWardForCoordinates
   } = useMunicipal();
+
+  const pendingFieldComplaints = complaints.filter(c => c.status === 'Submitted');
+  const [surveyNotesByComplaint, setSurveyNotesByComplaint] = useState<Record<string, string>>({});
+  const [surveyCostByComplaint, setSurveyCostByComplaint] = useState<Record<string, number>>({});
 
   const [wardId, setWardId] = useState<number>(1);
   const [category, setCategory] = useState<AssetCategory>('road');
@@ -130,6 +136,81 @@ export const FieldSurveyView: React.FC = () => {
         </div>
 
         {/* Content Layout: Left Form + Right Audit Feed */}
+        {/* Pending Citizen Grievances Queued for Field Survey */}
+        <div className="bg-amber-50/70 border border-amber-200 rounded-2xl p-4 sm:p-5 space-y-3 shadow-xs">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-600" />
+                <span>Incoming Citizen Grievances for Field Survey ({pendingFieldComplaints.length})</span>
+              </h2>
+              <p className="text-[11px] text-slate-600">
+                Complete field inspection below to forward the grievance to Commissioner Approvals.
+              </p>
+            </div>
+          </div>
+
+          {pendingFieldComplaints.length === 0 ? (
+            <div className="text-xs text-slate-500 bg-white/80 rounded-xl p-3 border border-amber-200/70">
+              No pending citizen grievances awaiting field survey.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {pendingFieldComplaints.map(c => (
+                <div key={c.id} className="bg-white border border-amber-200 rounded-xl p-3.5 space-y-2.5 shadow-xs">
+                  <div className="flex items-center justify-between text-[10px]">
+                    <span className="font-mono font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+                      {c.ticketNumber}
+                    </span>
+                    <span className="font-bold uppercase px-2 py-0.5 rounded bg-amber-100 text-amber-800">
+                      {c.category} • {c.urgency}
+                    </span>
+                  </div>
+                  <div className="text-xs font-bold text-slate-900">{c.title}</div>
+                  <div className="text-[11px] text-slate-600 line-clamp-2">{c.description}</div>
+                  <div className="text-[10px] text-slate-500 font-mono">
+                    {c.wardName} • Reported by {c.citizenName}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <input
+                      type="number"
+                      placeholder="Est. Cost (₹45000)"
+                      value={surveyCostByComplaint[c.id] ?? ''}
+                      onChange={e =>
+                        setSurveyCostByComplaint(prev => ({ ...prev, [c.id]: Number(e.target.value) }))
+                      }
+                      className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Field inspection note..."
+                      value={surveyNotesByComplaint[c.id] ?? ''}
+                      onChange={e =>
+                        setSurveyNotesByComplaint(prev => ({ ...prev, [c.id]: e.target.value }))
+                      }
+                      className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      submitFieldSurveyForComplaint(c.id, {
+                        estimatedCost: surveyCostByComplaint[c.id] || 45000,
+                        fieldNotes: surveyNotesByComplaint[c.id] || 'Field verified on site.'
+                      });
+                      setActiveTab('approvals');
+                    }}
+                    className="w-full py-2 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition flex items-center justify-center gap-1.5"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>Complete Field Survey &amp; Send for Approval</span>
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Main Audit Form (7 cols) */}
           <div className="lg:col-span-7 bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 shadow-sm space-y-5">

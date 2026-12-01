@@ -105,6 +105,7 @@ interface MunicipalContextType {
   upvoteComplaint: (id: string) => void;
   linkComplaintToAsset: (complaintId: string, assetId: string) => void;
   updateComplaintStatus: (complaintId: string, status: CitizenComplaint['status'], reviewNote?: string) => void;
+  submitFieldSurveyForComplaint: (complaintId: string, details?: { estimatedCost?: number; fieldNotes?: string }) => WorkOrder | null;
   convertComplaintToWorkOrder: (complaintId: string) => WorkOrder | null;
   resetAllData: () => void;
   // Dummy Citizen Session
@@ -810,14 +811,45 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   };
 
   const updateWorkOrderApproval = async (workOrderId: string, approvalStatus: 'APPROVED' | 'REJECTED', notes?: string) => {
-    setWorkOrders(prev => prev.map(wo => wo.id === workOrderId ? { ...wo, approvalStatus } : wo));
-    const endpoint = approvalStatus === 'APPROVED' ? 'approve' : 'reject';
+    const targetWO = workOrders.find(w => w.id === workOrderId);
+    const nowIso = new Date().toISOString();
 
-    await fetch(`/api/work-orders/${workOrderId}/${endpoint}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ notes, reason: notes })
-    }).catch(console.error);
+    setWorkOrders(prev => prev.map(wo => {
+      if (wo.id !== workOrderId) return wo;
+      return {
+        ...wo,
+        approvalStatus,
+        progressLogs: [
+          ...(wo.progressLogs || []),
+          {
+            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            status: wo.status,
+            note:
+              approvalStatus === 'APPROVED'
+                ? `Approved by Municipal Commissioner. ${notes || 'Dispatched to Work Orders.'}`
+                : `Revision requested by Commissioner. ${notes || ''}`,
+            updatedBy: 'Municipal Commissioner',
+            role: 'ADMIN_COMMISSIONER'
+          }
+        ]
+      };
+    }));
+
+    if (approvalStatus === 'APPROVED' && targetWO) {
+      if (targetWO.complaintId) {
+        updateComplaintStatus(
+          targetWO.complaintId,
+          'Work Order Created',
+          `Approved by Commissioner (${targetWO.workOrderNumber})`
+        );
+      }
+      if (targetWO.assetId) {
+        setAssets(prev => prev.map(a =>
+          a.id === targetWO.assetId ? { ...a, linkedWorkOrderId: targetWO.id } : a
+        ));
+      }
+      markRecentWorkOrder(targetWO.id);
+    }
   };
 
   const addComplaint = async (
@@ -842,73 +874,28 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     const nowIso = new Date().toISOString();
     const createdId = `CMP-${Date.now()}`;
     const ticketNumber = `RMC-GRV-2026-${seq}`;
-    const linkedAsset = linkedAssetId ? assets.find(a => a.id === linkedAssetId) : undefined;
-    const woSeq = Math.floor(100 + Math.random() * 899);
-    const estBudget =
-      linkedAsset?.estimatedRepairCost && linkedAsset.estimatedRepairCost > 0
-        ? linkedAsset.estimatedRepairCost
-        : 35000;
-
-    const autoWorkOrder: WorkOrder = {
-      id: `WO-${Date.now()}`,
-      workOrderNumber: `RMC-WO-${woSeq}`,
-      title: `${complaintData.title} (${ticketNumber})`,
-      description: complaintData.description,
-      assetId: linkedAsset?.id || `AST-W0${complaintData.wardId}-GEN`,
-      assetName: linkedAsset?.name || `${complaintData.wardName} Civic Asset`,
-      category: complaintData.category,
-      wardId: complaintData.wardId,
-      wardName: complaintData.wardName,
-      status: 'assigned',
-      priority: complaintData.urgency === 'high' ? 'high' : complaintData.urgency === 'low' ? 'low' : 'medium',
-      estimatedBudget: estBudget,
-      assignedContractor: 'Raigarh ULB Rapid Response Maintenance Gang',
-      engineerInCharge: 'Er. Rakesh Verma (Ward Field Engineer)',
-      createdAt: nowIso,
-      dueDate: new Date(Date.now() + slaHours * 3600000).toISOString(),
-      approvalStatus: estBudget > systemSettings.approvalCostThresholdInr ? 'PENDING_APPROVAL' : 'APPROVED',
-      complaintId: createdId,
-      progressLogs: [
-        {
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          status: 'assigned',
-          note: `Auto-created from citizen grievance ${ticketNumber}.`,
-          updatedBy: 'Urban360 Auto-Dispatch',
-          role: 'System'
-        }
-      ]
-    };
 
     const created: CitizenComplaint = {
       ...complaintData,
       id: createdId,
       ticketNumber,
       assetId: linkedAssetId,
-      status: 'Work Order Created',
+      status: 'Submitted',
       submittedAt: nowIso,
       upvotes: 1,
       slaDeadline: new Date(Date.now() + slaHours * 3600000).toISOString(),
       statusHistory: [
         {
           toStatus: 'Submitted',
-          note: 'Grievance registered via Urban360 Citizen Portal.',
+          note: 'Grievance registered via Citizen Service Desk. Queued for Field Survey.',
           changedBy: complaintData.citizenName,
-          createdAt: nowIso
-        },
-        {
-          fromStatus: 'Submitted',
-          toStatus: 'Work Order Created',
-          note: `Auto-dispatched ${autoWorkOrder.workOrderNumber}.`,
-          changedBy: 'Urban360 Auto-Dispatch',
           createdAt: nowIso
         }
       ]
     };
 
     upsertComplaint(created);
-    upsertWorkOrder(autoWorkOrder);
     markRecentComplaint(created.id);
-    markRecentWorkOrder(autoWorkOrder.id);
 
     if (linkedAssetId) {
       setAssets(prev =>
@@ -968,6 +955,69 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       title: 'Grievance Status Updated',
       message: `Complaint marked as ${status}.`
     });
+  };
+
+  const submitFieldSurveyForComplaint = (
+    complaintId: string,
+    details?: { estimatedCost?: number; fieldNotes?: string }
+  ): WorkOrder | null => {
+    const target = complaints.find(c => c.id === complaintId);
+    if (!target) return null;
+
+    const linkedAsset = target.assetId ? assets.find(a => a.id === target.assetId) : undefined;
+    const seq = Math.floor(100 + Math.random() * 899);
+    const estBudget =
+      details?.estimatedCost && details.estimatedCost > 0
+        ? details.estimatedCost
+        : linkedAsset?.estimatedRepairCost && linkedAsset.estimatedRepairCost > 0
+        ? linkedAsset.estimatedRepairCost
+        : 45000;
+    const nowIso = new Date().toISOString();
+
+    const pendingWO: WorkOrder = {
+      id: `WO-${Date.now()}`,
+      workOrderNumber: `RMC-WO-${seq}`,
+      title: `${target.title} (${target.ticketNumber})`,
+      description: details?.fieldNotes ? `${target.description} — Field Audit: ${details.fieldNotes}` : target.description,
+      assetId: linkedAsset?.id || `AST-W0${target.wardId}-GEN`,
+      assetName: linkedAsset?.name || `${target.wardName} Civic Asset`,
+      category: target.category,
+      wardId: target.wardId,
+      wardName: target.wardName,
+      status: 'assigned',
+      priority: target.urgency === 'high' ? 'high' : target.urgency === 'low' ? 'low' : 'medium',
+      estimatedBudget: estBudget,
+      assignedContractor: 'Raigarh ULB Rapid Response Maintenance Gang',
+      engineerInCharge: 'Er. Rakesh Verma (Ward Field Engineer)',
+      createdAt: nowIso,
+      dueDate: target.slaDeadline || new Date(Date.now() + 48 * 3600000).toISOString(),
+      approvalStatus: 'PENDING_APPROVAL',
+      complaintId: target.id,
+      progressLogs: [
+        {
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          status: 'assigned',
+          note: `Field survey completed. Sent to Commissioner Approvals (${target.ticketNumber}).`,
+          updatedBy: 'Ward Field Engineer',
+          role
+        }
+      ]
+    };
+
+    upsertWorkOrder(pendingWO);
+    markRecentWorkOrder(pendingWO.id);
+    updateComplaintStatus(
+      target.id,
+      'Under Review',
+      `Field survey completed; ${pendingWO.workOrderNumber} sent to Commissioner Approvals.`
+    );
+
+    addToast({
+      type: 'success',
+      title: 'Field Survey Completed',
+      message: `${pendingWO.workOrderNumber} sent to Commissioner Approvals.`
+    });
+    return pendingWO;
   };
 
   const convertComplaintToWorkOrder = (complaintId: string): WorkOrder | null => {
@@ -1199,6 +1249,7 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         upvoteComplaint,
         linkComplaintToAsset,
         updateComplaintStatus,
+        submitFieldSurveyForComplaint,
         convertComplaintToWorkOrder,
         resetAllData,
         currentCitizen,

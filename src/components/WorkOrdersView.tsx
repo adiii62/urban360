@@ -71,8 +71,9 @@ export const WorkOrdersView: React.FC = () => {
     }
   ];
 
-  // Filtered orders
+  // Filtered orders (only show approved work orders on the dispatch board)
   const filteredOrders = workOrders.filter(wo => {
+    if (wo.approvalStatus === 'PENDING_APPROVAL') return false;
     if (filterWard !== 'all' && wo.wardId !== filterWard) return false;
     if (filterPriority !== 'all' && wo.priority !== filterPriority) return false;
     return true;
